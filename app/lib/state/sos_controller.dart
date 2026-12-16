@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -53,6 +54,12 @@ class SosController extends ChangeNotifier {
   DateTime? lastUploadAt;
   String? serverProblem;
   bool sirenOn = false;
+  /// Sound around her is being recorded (one-minute clips, uploaded for contacts).
+  bool recording = false;
+  int audioUploaded = 0;
+  Timer? _audioTimer;
+  final Set<String> _uploadedClips = {};
+  bool _uploadingAudio = false;
 
   bool get sosActive => sos != null || sosPending;
   bool get sharing => share != null;
@@ -94,6 +101,10 @@ class SosController extends ChangeNotifier {
       if (sosActive || sharing) {
         if (await LocationService.ensureAccess() == LocationAccess.granted) _ensureTracking();
       }
+      if (sosActive) {
+        recording = await Native.recordingRunning();
+        _ensureAudioUploads();
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -111,6 +122,7 @@ class SosController extends ChangeNotifier {
       ..clear()
       ..addAll([for (final c in contacts) LocalDelivery(c, 'sms', SendState.sending)]);
     notifyListeners();
+    if (prefs.recordAudio) unawaited(startRecording());
 
     final access = await LocationService.ensureAccess();
     final pos = access == LocationAccess.granted ? await LocationService.current() : null;
@@ -201,6 +213,8 @@ class SosController extends ChangeNotifier {
         );
       }
       await Native.setAppSosActive(true);
+      recording = await Native.recordingRunning();
+      _ensureAudioUploads();
       notifyListeners();
       if (alreadyShown) return;
 
@@ -235,6 +249,7 @@ class SosController extends ChangeNotifier {
       _pendingPoints.clear();
       notifyListeners();
       unawaited(Native.clearNativeSos().catchError((_) {})); // the server has it now
+      unawaited(_uploadAudio()); // clips recorded before the server answered
       final name = session.user?.firstName ?? 'I';
       await _smsAll(session.contacts, 'SafeHer: live location for $name\'s SOS: ${a.shareUrl}', track: false);
       await _reportDeliveries();
@@ -271,6 +286,11 @@ class SosController extends ChangeNotifier {
     }
     if (a != null) _queue.remove(a.id);
     await setSiren(false);
+    await stopRecording();
+    _audioTimer?.cancel();
+    _audioTimer = null;
+    _uploadedClips.clear();
+    audioUploaded = 0;
     await Native.clearNativeSos();
     sos = null;
     sosPending = false;
@@ -469,6 +489,60 @@ class SosController extends ChangeNotifier {
 
   Future<bool> shareOnWhatsApp() => Native.shareWhatsApp(whatsAppMessage());
 
+  // --- audio recording ------------------------------------------------------------------
+
+  Future<void> startRecording() async {
+    recording = await Native.startRecording();
+    notifyListeners();
+    _ensureAudioUploads();
+  }
+
+  Future<void> stopRecording() async {
+    if (!recording) return;
+    await Native.stopRecording();
+    recording = false;
+    notifyListeners();
+    unawaited(_uploadAudio()); // the clip just finished
+  }
+
+  void _ensureAudioUploads() {
+    if (!sosActive) return;
+    _audioTimer ??= Timer.periodic(const Duration(seconds: 20), (_) => _uploadAudio());
+  }
+
+  /// Sends each finished one-minute clip to the server, where contacts can play it on the
+  /// tracking page. Clips stay on the phone either way; retries are safe (PUT by number).
+  Future<void> _uploadAudio() async {
+    final a = sos;
+    if (a == null || _uploadingAudio) return;
+    _uploadingAudio = true;
+    try {
+      final session = await Native.latestRecording();
+      final since = (sosStartedAt ?? a.startedAt).subtract(const Duration(minutes: 2));
+      recording = session?.recording ?? false;
+      for (final c in session?.clips ?? const <RecordingClip>[]) {
+        final key = '${a.id}/${session!.id}/${c.seq}';
+        if (_uploadedClips.contains(key) || c.recordedAt.isBefore(since)) continue;
+        final bytes = await File(c.path).readAsBytes();
+        await api.putBytes(
+          '/alerts/${a.id}/audio/${c.seq}'
+          '?recorded_at=${Uri.encodeQueryComponent(c.recordedAt.toUtc().toIso8601String())}'
+          '&duration_ms=${c.duration.inMilliseconds}',
+          bytes, 'audio/mp4',
+        );
+        _uploadedClips.add(key);
+        audioUploaded = _uploadedClips.length;
+      }
+    } on ApiException catch (e) {
+      if (e.status == 409) _audioTimer?.cancel(); // ended, or the limit for this alert
+    } catch (_) {
+      // file or channel problem: try again on the next tick
+    } finally {
+      _uploadingAudio = false;
+      notifyListeners();
+    }
+  }
+
   /// Loud alarm, even on silent, to scare someone off or get attention nearby.
   Future<void> setSiren(bool on) async {
     sirenOn = await Native.siren(on);
@@ -477,6 +551,7 @@ class SosController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _audioTimer?.cancel();
     _track?.cancel();
     _retry?.cancel();
     _shareExpiry?.cancel();

@@ -63,6 +63,10 @@ class Api {
   Future<dynamic> patch(String path, [Object? body]) => _send('PATCH', path, body: body);
   Future<dynamic> delete(String path, [Object? body]) => _send('DELETE', path, body: body);
 
+  /// Uploads a file's bytes as-is (audio clips). Long timeout for slow mobile data.
+  Future<dynamic> putBytes(String path, List<int> bytes, String contentType) =>
+      _send('PUT', path, bytes: bytes, contentType: contentType, timeout: const Duration(seconds: 60));
+
   /// For endpoints that don't need a signed-in user (login, register). Long timeout:
   /// a free-tier server can take ~30-50 s to wake up.
   Future<dynamic> postPublic(String path, Object body) =>
@@ -74,12 +78,16 @@ class Api {
   }
 
   Future<dynamic> _send(String method, String path,
-      {Object? body, bool auth = true, Duration timeout = const Duration(seconds: 15), bool retried = false}) async {
+      {Object? body, List<int>? bytes, String? contentType, bool auth = true,
+      Duration timeout = const Duration(seconds: 15), bool retried = false}) async {
     final req = http.Request(method, Uri.parse('${Config.apiBaseUrl}$path'));
     req.headers['Accept'] = 'application/json';
     if (body != null) {
       req.headers['Content-Type'] = 'application/json';
       req.body = jsonEncode(body);
+    } else if (bytes != null) {
+      req.bodyBytes = bytes;
+      req.headers['Content-Type'] = contentType ?? 'application/octet-stream';
     }
     if (auth && _access != null) req.headers['Authorization'] = 'Bearer $_access';
 
@@ -96,7 +104,8 @@ class Api {
 
     if (res.statusCode == 401 && auth && !retried && _refresh != null) {
       if (await _refreshTokens()) {
-        return _send(method, path, body: body, auth: auth, timeout: timeout, retried: true);
+        return _send(method, path,
+            body: body, bytes: bytes, contentType: contentType, auth: auth, timeout: timeout, retried: true);
       }
     }
     if (res.statusCode >= 200 && res.statusCode < 300) {

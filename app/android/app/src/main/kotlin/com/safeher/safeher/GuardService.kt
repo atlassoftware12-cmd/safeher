@@ -54,6 +54,7 @@ class GuardService : Service(), SensorEventListener {
         const val ACTION_SEND_NOW = "com.safeher.safeher.GUARD_SEND_NOW"
         const val ACTION_CHECKIN_SAFE = "com.safeher.safeher.CHECKIN_SAFE"
         const val ACTION_CHECKIN_EXTEND = "com.safeher.safeher.CHECKIN_EXTEND"
+        const val ACTION_RECORD_START = "com.safeher.safeher.RECORD_START"
         const val EXTRA_FROM_UI = "from_ui"
         private const val GUARD_ID = 41
         private const val SOS_ID = 42
@@ -76,6 +77,14 @@ class GuardService : Service(), SensorEventListener {
                 }
             } else if (running) {
                 ctx.stopService(Intent(ctx, GuardService::class.java))
+            }
+        }
+
+        /** Starts audio recording inside the service, so it continues with the app closed. */
+        fun startRecording(ctx: Context) {
+            val i = Intent(ctx, GuardService::class.java).setAction(ACTION_RECORD_START).putExtra(EXTRA_FROM_UI, true)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
             }
         }
 
@@ -105,6 +114,8 @@ class GuardService : Service(), SensorEventListener {
     private var checkInLock: PowerManager.WakeLock? = null
     private var countdownKind = ""
     private var sending = false
+    /** Android lets this service use the microphone (it was started from the app screen). */
+    private var micAllowed = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -121,6 +132,7 @@ class GuardService : Service(), SensorEventListener {
         when (intent?.action) {
             ACTION_CANCEL -> cancelCountdown()
             ACTION_SEND_NOW -> if (countdownLeft > 0) fire(countdownKind)
+            ACTION_RECORD_START -> if (micAllowed) AudioRecorder.start(this)
             ACTION_CHECKIN_SAFE -> {
                 store.checkInDeadline = null
                 if (countdownKind == "timer") cancelCountdown()
@@ -142,6 +154,7 @@ class GuardService : Service(), SensorEventListener {
         stopShake()
         stopPower()
         stopCheckIn()
+        AudioRecorder.stop()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -155,15 +168,38 @@ class GuardService : Service(), SensorEventListener {
             // Android only allows it when started from the app or with "all the time" access.
             val withLocation = granted(Manifest.permission.ACCESS_FINE_LOCATION) &&
                 (fromUi || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            // The microphone type can only be added while the app is on screen (Android
+            // rule); once added it stays until the service stops, so a closed-app SOS can
+            // record too. After a reboot it is missing until SafeHer is opened once.
+            val withMic = AudioRecorder.hasPermission(this) && (fromUi || micAllowed)
             val special = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            try {
-                startForeground(GUARD_ID, n, if (withLocation) special or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else special)
+            var type = special
+            if (withLocation) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (withMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            micAllowed = try {
+                startForeground(GUARD_ID, n, type)
+                withMic
             } catch (_: Exception) {
-                startForeground(GUARD_ID, n, special)
+                try {
+                    startForeground(GUARD_ID, n, if (withMic) special or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else special)
+                    withMic
+                } catch (_: Exception) {
+                    startForeground(GUARD_ID, n, special)
+                    false
+                }
             }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val withMic = AudioRecorder.hasPermission(this) && (fromUi || micAllowed)
+            var type = 0
+            if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (withMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            micAllowed = withMic
+            if (type == 0) startForeground(GUARD_ID, n) else startForeground(GUARD_ID, n, type)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            micAllowed = AudioRecorder.hasPermission(this) // no background mic limits before Android 11
             startForeground(GUARD_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
+            micAllowed = AudioRecorder.hasPermission(this)
             startForeground(GUARD_ID, n)
         }
     }
@@ -178,7 +214,10 @@ class GuardService : Service(), SensorEventListener {
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setOngoing(true)
             .setContentIntent(openApp())
-        if (due != null) {
+        if (AudioRecorder.running) {
+            b.setContentTitle("SOS active · recording sound")
+                .setContentText("Clips are shared with your contacts. Tap to open SafeHer.")
+        } else if (due != null) {
             val at = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(due))
             b.setContentTitle("Check-in due at $at")
                 .setContentText("If you don't tap I'm safe by then, SOS goes to your contacts.")
@@ -192,7 +231,7 @@ class GuardService : Service(), SensorEventListener {
     }
 
     private fun applySettings() {
-        if (!store.wanted && store.pending == null && countdownLeft == 0 && !sending) {
+        if (!store.wanted && store.pending == null && countdownLeft == 0 && !sending && !AudioRecorder.running) {
             stopSelf()
             return
         }
@@ -378,6 +417,10 @@ class GuardService : Service(), SensorEventListener {
         store.pending = record
         showSos("Sending SOS…", "Getting your location and texting your contacts.", false)
         vibrate(1000)
+        if (store.recordAudio && micAllowed && AudioRecorder.start(this)) {
+            record.put("recording", true)
+            getSystemService(NotificationManager::class.java).notify(GUARD_ID, guardNotification())
+        }
 
         Emergency.locate(this, 8_000) { loc ->
             if (loc != null) record.put("lat", loc.latitude).put("lng", loc.longitude)

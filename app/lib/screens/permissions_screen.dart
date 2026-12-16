@@ -25,6 +25,9 @@ const _needs = [
   _Need(Permission.sms, 'SMS', 'Texts your contacts directly from your SIM: no messaging app, no internet needed.',
       icon: Icons.sms_outlined),
   _Need(Permission.phone, 'Phone calls', 'Calls your chosen contact automatically after an SOS.', icon: Icons.call_outlined),
+  _Need(Permission.microphone, 'Microphone',
+      'Records the sound around you during an SOS, as evidence and so your contacts can hear what is happening.',
+      icon: Icons.mic_none),
   _Need(Permission.notification, 'Notifications', 'Shows the SOS countdown (with Cancel) and alerts from people who trust you.',
       icon: Icons.notifications_outlined),
   _Need(Permission.ignoreBatteryOptimizations, 'Run in background',
@@ -172,6 +175,12 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                 subtitle: const Text('Quickly, within 3 seconds. Works from the lock screen, from your pocket.'),
               ),
               const Divider(indent: 16),
+              SwitchListTile(
+                value: prefs.recordAudio,
+                onChanged: prefs.setRecordAudio,
+                title: const Text('Record sound during SOS', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Up to 15 minutes, in one-minute clips your contacts can play.'),
+              ),              const Divider(indent: 16),
               SwitchListTile(
                 value: prefs.autoCall,
                 onChanged: prefs.setAutoCall,

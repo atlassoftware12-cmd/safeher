@@ -11,6 +11,7 @@ import '../state/sos_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'permissions_screen.dart';
+import 'recordings_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -49,7 +50,7 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
 
   Future<void> _checkPerms() async {
     var all = true;
-    for (final p in [Permission.locationWhenInUse, Permission.sms, Permission.phone, Permission.notification]) {
+    for (final p in [Permission.locationWhenInUse, Permission.sms, Permission.phone, Permission.notification, Permission.microphone]) {
       all = all && await p.isGranted;
     }
     final running = await Native.guardRunning();
@@ -143,6 +144,29 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
                 ),
               ),
             ],
+          ]),
+        ),
+        const SizedBox(height: 24),
+        const SectionLabel('Audio recording'),
+        Card(
+          child: Column(children: [
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              value: prefs.recordAudio,
+              onChanged: prefs.setRecordAudio,
+              title: const Text('Record sound during SOS', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Up to 15 minutes. Contacts can play it on your tracking link while the SOS is on; '
+                  'the server deletes it when you tap I\'m safe. Your phone keeps a copy.'),
+            ),
+            const Divider(indent: 16),
+            ListTile(
+              contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+              leading: const Icon(Icons.library_music_outlined),
+              title: const Text('My recordings', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Play, save to Downloads, or delete'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecordingsScreen())),
+            ),
           ]),
         ),
         const SizedBox(height: 24),

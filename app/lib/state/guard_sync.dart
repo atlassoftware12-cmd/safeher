@@ -27,11 +27,11 @@ class GuardSync {
     if (user == null || !session.contactsLoaded) return;
     final contacts = [for (final c in session.contacts) {'name': c.name, 'phone': c.phone}];
     final callPhone = sos.autoCallContact?.phone;
-    final key = [prefs.shakeEnabled, prefs.powerEnabled, prefs.autoCall, callPhone, user.fullName, contacts].toString();
+    final key = [prefs.shakeEnabled, prefs.powerEnabled, prefs.autoCall, prefs.recordAudio, callPhone, user.fullName, contacts].toString();
     if (key == _last) return;
     _last = key;
     Native.syncGuard(
-      shake: prefs.shakeEnabled, power: prefs.powerEnabled, autoCall: prefs.autoCall,
+      shake: prefs.shakeEnabled, power: prefs.powerEnabled, autoCall: prefs.autoCall, recordAudio: prefs.recordAudio,
       callPhone: callPhone, userName: user.fullName, contacts: contacts,
     ).catchError((Object e) => debugPrint('guard sync failed: $e'));
   }

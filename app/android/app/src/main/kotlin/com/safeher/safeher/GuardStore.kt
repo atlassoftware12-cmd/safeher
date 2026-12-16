@@ -18,6 +18,7 @@ class GuardStore(ctx: Context) {
     val shake get() = p.getBoolean("shake", false)
     val power get() = p.getBoolean("power", false)
     val autoCall get() = p.getBoolean("auto_call", true)
+    val recordAudio get() = p.getBoolean("record_audio", true)
     val callPhone: String? get() = p.getString("call_phone", null)
     val userName get() = p.getString("user_name", null) ?: "A SafeHer user"
     val signedIn get() = p.getBoolean("signed_in", false)
@@ -43,6 +44,7 @@ class GuardStore(ctx: Context) {
         (cfg["shake"] as? Boolean)?.let { e.putBoolean("shake", it) }
         (cfg["power"] as? Boolean)?.let { e.putBoolean("power", it) }
         (cfg["autoCall"] as? Boolean)?.let { e.putBoolean("auto_call", it) }
+        (cfg["recordAudio"] as? Boolean)?.let { e.putBoolean("record_audio", it) }
         (cfg["signedIn"] as? Boolean)?.let { e.putBoolean("signed_in", it) }
         if (cfg.containsKey("callPhone")) e.putString("call_phone", cfg["callPhone"] as? String)
         (cfg["userName"] as? String)?.let { e.putString("user_name", it) }

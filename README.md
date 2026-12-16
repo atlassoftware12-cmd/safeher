@@ -41,6 +41,7 @@ soscode/
 - **SOS**: tap, shake 3×, or press power 4× (the last two also with the app closed). 5 s countdown, then SMS from the SIM to every trusted contact with location and battery level, an automatic call to a chosen contact, and a live-tracking link.
 - **Check-in timer**: "check in by 9:30". If she doesn't tap *I'm safe* in time, SOS goes out after a 30 s countdown, even with the app closed. *I'm safe* / *+15 min* are on the notification too.
 - **Live location sharing** for a set time (a trip), without an SOS.
+- **Audio recording during SOS**: starts with every SOS (also with the app closed), one-minute clips for up to 15 minutes. Each finished clip is uploaded, and contacts can play it on the tracking link while the SOS is active. The server deletes the clips when she taps *I'm safe*; her phone keeps them (*Profile → My recordings*: play, save to Downloads/SafeHer for the police, delete). Android silences other apps' microphones during a phone call, so clips are quiet while the automatic call is in progress. After a phone restart, closed-app recording needs SafeHer to be opened once (Android only lets a service use the microphone if the app was on screen when it started).
 - **Siren**: loud alarm at full volume, even on silent.
 - **Fake incoming call** with the phone's real ringtone, as an excuse to leave.
 - **WhatsApp**: one tap to send the SOS message and live link.

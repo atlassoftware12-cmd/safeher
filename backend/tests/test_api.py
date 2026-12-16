@@ -175,3 +175,38 @@ def test_push_to_contacts_who_use_the_app(client, monkeypatch):
     assert data["share_url"] == a["share_url"]
     deliveries = client.get(f"/alerts/{a['id']}", headers=me).json()["deliveries"]
     assert [(d["channel"], d["contact_name"], d["status"]) for d in deliveries] == [("push", "Gita", "sent")]
+
+
+def test_sos_audio_shared_while_active_and_deleted_on_end(client):
+    me = _setup_sos(client)
+    a = client.post("/alerts", headers=me, json={"kind": "sos"}).json()
+    token = a["share_url"].rsplit("/", 1)[1]
+    clip = b"\x00\x00\x00\x18ftypM4A fake audio bytes"
+    at = "2026-12-16T10:00:00Z"
+    put = lambda seq, body=clip, ctype="audio/mp4", h=me: client.put(
+        f"/alerts/{a['id']}/audio/{seq}", params={"recorded_at": at, "duration_ms": 60000},
+        content=body, headers={**h, "Content-Type": ctype})
+
+    assert put(0).status_code == 204
+    assert put(0).status_code == 204, "a retry overwrites, no duplicate"
+    assert put(1).status_code == 204
+    assert put(2, ctype="text/plain").status_code == 415
+    assert put(2, body=b"").status_code == 422
+    assert put(2, body=b"x" * (2 * 1024 * 1024 + 1)).status_code == 413
+
+    # someone else can't add audio to her alert
+    other = auth(register(client, phone="+9779800000099"))
+    assert put(2, h=other).status_code == 404
+
+    data = client.get(f"/t/{token}/data").json()
+    assert [c["seq"] for c in data["audio"]] == [1, 0]
+    r = client.get(data["audio"][1]["url"])
+    assert r.status_code == 200 and r.content == clip and r.headers["content-type"] == "audio/mp4"
+
+    client.post(f"/alerts/{a['id']}/end", headers=me)
+    assert client.get(f"/t/{token}/data").json()["audio"] == []
+    assert client.get(f"/t/{token}/audio/0").status_code == 404
+    assert put(3).status_code == 409, "no audio after she is safe"
+    with SessionLocal() as db:
+        from app.models import AlertAudio
+        assert db.query(AlertAudio).count() == 0, "clips are deleted from the server on end"

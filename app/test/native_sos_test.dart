@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -20,6 +21,7 @@ void main() {
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late List<MethodCall> native;
   late Map<String, dynamic>? pending;
+  String? clipJson;
 
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
@@ -42,6 +44,8 @@ void main() {
         'clearNativeSos' => pending = null,
         'canSendSms' => true,
         'sendSms' => 'sent',
+        'recordingRunning' => true,
+        'latestRecording' => clipJson,
         _ => null,
       };
     });
@@ -58,6 +62,16 @@ void main() {
   test('adopts a closed-app SOS and sends the live link', () async {
     Map<String, dynamic>? created;
     final reported = <Map<String, dynamic>>[];
+    final clip = File('${Directory.systemTemp.createTempSync('safeher').path}/clip-000.m4a')
+      ..writeAsBytesSync([0, 0, 0, 24, 102, 116, 121, 112]);
+    clipJson = jsonEncode({
+      'id': '20261216-100000', 'recording': true,
+      'clips': [
+        {'path': clip.path, 'seq': 0, 'recordedAt': DateTime.now().millisecondsSinceEpoch - 60000,
+         'durationMs': 60000, 'bytes': 8},
+      ],
+    });
+    final audio = <String, List<int>>{};
     final api = Api(client: MockClient((req) async {
       if (req.url.path == '/alerts' && req.method == 'POST') {
         created = jsonDecode(req.body);
@@ -65,6 +79,12 @@ void main() {
           'id': 'a1', 'kind': 'sos', 'trigger': 'power', 'status': 'active',
           'share_url': 'https://x.test/t/tok', 'started_at': DateTime.now().toUtc().toIso8601String(),
         }), 201);
+      }
+      if (req.method == 'PUT' && req.url.path.startsWith('/alerts/a1/audio/')) {
+        expect(req.headers['Content-Type'], 'audio/mp4');
+        expect(req.url.queryParameters['duration_ms'], '60000');
+        audio[req.url.pathSegments.last] = req.bodyBytes;
+        return http.Response('', 204);
       }
       if (req.url.path == '/alerts/a1/deliveries') {
         reported.addAll((jsonDecode(req.body)['deliveries'] as List).cast());
@@ -98,6 +118,13 @@ void main() {
     expect(native.map((c) => c.method), contains('clearNativeSos'));
     expect(reported.map((d) => d['channel']), unorderedEquals(['sms', 'sms', 'call']));
     expect(reported.where((d) => d['status'] == 'failed').single['detail'], 'No mobile network');
+
+    // the clip the service recorded goes to the server for contacts to hear
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(sos.recording, isTrue);
+    expect(audio.keys, ['0']);
+    expect(audio['0'], [0, 0, 0, 24, 102, 116, 121, 112]);
+    sos.dispose();
   });
 
   test('drops a closed-app SOS older than 12 hours', () async {

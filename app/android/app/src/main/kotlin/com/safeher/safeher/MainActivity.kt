@@ -130,6 +130,27 @@ class MainActivity : FlutterActivity() {
                 }
                 "sirenOn" -> result.success(Emergency.sirenOn)
                 "battery" -> result.success(Emergency.battery(this))
+                "startRecording" -> {
+                    if (!AudioRecorder.hasPermission(this)) result.success(false)
+                    else { GuardService.startRecording(this); result.success(true) }
+                }
+                "stopRecording" -> {
+                    AudioRecorder.stop()
+                    GuardService.sync(this, fromUi = true)
+                    result.success(null)
+                }
+                "recordingRunning" -> result.success(AudioRecorder.running)
+                "latestRecording" -> result.success(AudioRecorder.latestClips(this)?.toString())
+                "recordings" -> result.success(AudioRecorder.sessions(this).toString())
+                "deleteRecording" -> result.success(AudioRecorder.deleteSession(this, call.arguments as String))
+                "saveRecording" -> result.success(AudioRecorder.saveToDownloads(this, call.arguments as String))
+                "playClip" -> {
+                    val ok = AudioRecorder.play(call.arguments as String) {
+                        channel?.invokeMethod("onPlaybackDone", null)
+                    }
+                    result.success(ok)
+                }
+                "stopClip" -> { AudioRecorder.stopPlayback(); result.success(null) }
                 "shareWhatsApp" -> {
                     // WhatsApp's own chat picker with the message filled in: pick several
                     // people or a family group, then tap send. (WhatsApp has no silent-send API.)

@@ -32,10 +32,11 @@ class Native {
     required bool autoCall,
     required String? callPhone,
     required String userName,
+    required bool recordAudio,
     required List<Map<String, String>> contacts,
   }) =>
       _ch.invokeMethod('syncGuard', {
-        'signedIn': true, 'shake': shake, 'power': power, 'autoCall': autoCall,
+        'signedIn': true, 'shake': shake, 'power': power, 'autoCall': autoCall, 'recordAudio': recordAudio,
         'callPhone': callPhone, 'userName': userName, 'contacts': contacts,
       });
 
@@ -72,6 +73,28 @@ class Native {
   static Future<DateTime?> checkInDeadline() async => _date(await _ch.invokeMethod<int>('checkInDeadline'));
   static DateTime? _date(int? ms) => ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
 
+  /// Audio recording during an SOS (AudioRecorder.kt, one-minute m4a clips on the phone).
+  static Future<bool> startRecording() async => await _ch.invokeMethod<bool>('startRecording') ?? false;
+  static Future<void> stopRecording() => _ch.invokeMethod('stopRecording');
+  static Future<bool> recordingRunning() async => await _ch.invokeMethod<bool>('recordingRunning') ?? false;
+  static Future<RecordingSession?> latestRecording() async {
+    final s = await _ch.invokeMethod<String>('latestRecording');
+    return s == null ? null : RecordingSession.fromJson(jsonDecode(s));
+  }
+
+  static Future<List<RecordingSession>> recordings() async {
+    final s = await _ch.invokeMethod<String>('recordings');
+    return [for (final j in jsonDecode(s ?? '[]') as List) RecordingSession.fromJson(j)];
+  }
+
+  static Future<bool> deleteRecording(String id) async => await _ch.invokeMethod<bool>('deleteRecording', id) ?? false;
+  /// Copies to Downloads/SafeHer. Number of clips saved, or -1 on Android 9 and older.
+  static Future<int> saveRecording(String id) async => await _ch.invokeMethod<int>('saveRecording', id) ?? 0;
+  static Future<bool> playClip(String path) async => await _ch.invokeMethod<bool>('playClip', path) ?? false;
+  static Future<void> stopClip() => _ch.invokeMethod('stopClip');
+  /// Bumped when a clip finishes playing.
+  static final playbackDone = ValueNotifier<int>(0);
+
   /// Fake incoming call: ringtone + vibration, and showing over the lock screen.
   static Future<void> fakeRing(bool on) => _ch.invokeMethod('fakeRing', on);
   static Future<void> showOverLock(bool on) => _ch.invokeMethod('showOverLock', on);
@@ -89,10 +112,47 @@ class Native {
           onNativeSos();
         case 'onCheckInChanged':
           checkInChanged.value++;
+        case 'onPlaybackDone':
+          playbackDone.value++;
       }
     });
   }
 
   /// Bumped when the check-in timer changes from the notification or runs out.
   static final checkInChanged = ValueNotifier<int>(0);
+}
+
+class RecordingClip {
+  RecordingClip(this.path, this.seq, this.recordedAt, this.duration, this.bytes);
+  final String path;
+  final int seq, bytes;
+  final DateTime recordedAt;
+  final Duration duration;
+
+  factory RecordingClip.fromJson(Map<String, dynamic> j) => RecordingClip(
+        j['path'], j['seq'], DateTime.fromMillisecondsSinceEpoch(j['recordedAt']),
+        Duration(milliseconds: j['durationMs']), j['bytes'],
+      );
+}
+
+/// One SOS's recordings: a folder named by its start time (yyyyMMdd-HHmmss).
+class RecordingSession {
+  RecordingSession(this.id, this.recording, this.clips);
+  final String id;
+  final bool recording;
+  final List<RecordingClip> clips;
+
+  DateTime get startedAt {
+    final m = RegExp(r'^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$').firstMatch(id);
+    if (m == null) return clips.isEmpty ? DateTime.now() : clips.first.recordedAt;
+    final p = [for (var i = 1; i <= 6; i++) int.parse(m.group(i)!)];
+    return DateTime(p[0], p[1], p[2], p[3], p[4], p[5]);
+  }
+
+  Duration get total => clips.fold(Duration.zero, (a, c) => a + c.duration);
+
+  factory RecordingSession.fromJson(Map<String, dynamic> j) => RecordingSession(
+        j['id'], j['recording'] ?? false,
+        [for (final c in j['clips'] as List) RecordingClip.fromJson(c)],
+      );
 }

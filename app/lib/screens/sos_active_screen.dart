@@ -112,6 +112,8 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
                     text: 'No GPS fix yet. Step near a window or outside if you can. Contacts can still call you.'),
                 const SizedBox(height: 16),
               ],
+              _RecordingCard(sos: sos),
+              const SizedBox(height: 16),
               const SectionLabel('Who has been alerted'),
               Card(
                 child: Column(children: [
@@ -310,6 +312,43 @@ class _SafeSheetState extends State<_SafeSheet> {
           const SizedBox(height: 8),
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Keep SOS on')),
         ]),
+      ),
+    );
+  }
+}
+
+class _RecordingCard extends StatelessWidget {
+  const _RecordingCard({required this.sos});
+  final SosController sos;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = sos.recording;
+    final text = on
+        ? 'Recording sound around you${sos.audioUploaded > 0 ? ' · ${sos.audioUploaded} min shared with contacts' : ' · shared each minute'}'
+        : sos.audioUploaded > 0
+            ? 'Recording stopped · ${sos.audioUploaded} min shared with contacts'
+            : 'Sound is not being recorded';
+    return Card(
+      child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+        leading: Icon(on ? Icons.mic : Icons.mic_off_outlined, color: on ? AppColors.sos : AppColors.muted),
+        title: Text(text, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+        subtitle: const Text('Kept on your phone as evidence. Quiet during phone calls (Android rule).',
+            style: TextStyle(fontSize: 12)),
+        trailing: TextButton(
+          onPressed: () async {
+            if (on) {
+              await sos.stopRecording();
+            } else {
+              await sos.startRecording();
+              if (!sos.recording && context.mounted) {
+                showInfo(context, 'Allow the microphone in Profile & settings → Permissions & setup.');
+              }
+            }
+          },
+          child: Text(on ? 'Stop' : 'Record', style: const TextStyle(fontWeight: FontWeight.w700)),
+        ),
       ),
     );
   }
