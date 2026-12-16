@@ -31,8 +31,9 @@ soscode/
 4. **Location stops when the screen turns off**: tracking runs as an Android foreground service. If the app is killed, the active SOS resumes when it is opened again.
 5. **No internet at the moment of SOS**: the SMS still goes out with the last GPS position. The app retries the server every 15 s, and once it connects, contacts get a second SMS with the live link.
 6. **Phone numbers must be stored in one format** (E.164, `+9779812345678`), or the server can't tell that a contact is also a SafeHer user.
-7. **Shake alert** only works while SafeHer is open. Listening in the background all the time drains the battery, and Android restricts it. The app says so; it doesn't pretend otherwise.
-8. Permissions (SMS, location, notifications) are requested **when the first contact is added**, not during an emergency.
+7. **Shake / power-button SOS with the app closed** runs in an Android foreground service (`GuardService.kt`): shake 3 times, or press power 4 times within 3 s. Android requires its permanent "SafeHer is ready" notification, and the shake listener keeps the CPU awake, which costs battery (the power-button trigger doesn't). With the app closed, the 5 s countdown is a notification with Cancel / Send now, and the phone vibrates every second. Then the service texts every contact from the SIM, calls the chosen contact, and the app picks the SOS up to start live tracking.
+8. **Permissions are asked at first launch** on one setup screen (location, location all the time, SMS, phone, notifications, battery, open over other apps), never during an emergency. SMS and calls then go out by themselves; without the permission the app falls back to opening the messaging app or dialer.
+9. **Sideloaded APKs:** Android 13+ may block SMS / call permissions for apps installed from a file ("Restricted setting"). Fix: App info → ⋮ → Allow restricted settings, then allow again. The setup screen explains this when it happens.
 
 ## Run the backend
 
