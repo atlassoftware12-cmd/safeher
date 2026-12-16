@@ -74,7 +74,7 @@ Without steps 2 and 3 the app still builds and runs: SOS uses SMS only and the m
 | Backend + Postgres | Render free plan, via `render.yaml` |
 | Server address for the app | `docs/config.json`, read by the app on launch |
 
-**Deploy the backend once:** Render → New → Blueprint → choose this repo → Apply. If the URL Render gives is not `https://safeher-api.onrender.com`, put the real one in `docs/config.json` and push. Installed apps pick it up on their next launch, without reinstalling.
+**Deploy the backend once:** Render → New → Blueprint → choose this repo → Apply. If the URL Render gives is not `https://safeher-api-ut5l.onrender.com`, put the real one in `docs/config.json` and push. Installed apps pick it up on their next launch, without reinstalling.
 
 Render free plan limits: the API sleeps after 15 min idle (the app wakes it at launch; the first request takes ~30–50 s), and the free Postgres database expires 30 days after creation unless you upgrade.
 
@@ -82,7 +82,7 @@ Render free plan limits: the API sleeps after 15 min idle (the app wakes it at l
 ```bash
 cd app && flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 \
   --dart-define=CONFIG_URL=https://atlassoftware12-cmd.github.io/safeher/config.json \
-  --dart-define=API_BASE_URL=https://safeher-api.onrender.com
+  --dart-define=API_BASE_URL=https://safeher-api-ut5l.onrender.com
 gh release create vX.Y.Z SafeHer-arm64.apk SafeHer-arm32.apk   # after renaming the outputs
 ```
 The signing key is at `~/.safeher-keys/` (not in git). **Back it up.** If it's lost, installed apps can never be updated, only uninstalled and reinstalled.

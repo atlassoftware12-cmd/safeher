@@ -50,7 +50,7 @@ jobs:
       - name: Build APKs
         run: |
           flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 \
-            --dart-define=API_BASE_URL=https://safeher-api.onrender.com \
+            --dart-define=API_BASE_URL=https://safeher-api-ut5l.onrender.com \
             --dart-define=CONFIG_URL=https://atlassoftware12-cmd.github.io/safeher/config.json
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/SafeHer-arm64.apk
