@@ -70,3 +70,16 @@ jobs:
             gh release create "$TAG" dist/* --title "SafeHer $TAG" \
               --notes "Android APK. Most phones: SafeHer-arm64.apk. Older 32-bit phones: SafeHer-arm32.apk."
           fi
+
+      # Fast mirror: GitHub's release file server is very slow from some networks
+      # in Nepal, so the download page links to this Cloudflare copy (see cdn/).
+      - name: Publish to the Cloudflare download mirror
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: cdn
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::warning::CLOUDFLARE_API_TOKEN not set, mirror not updated"; exit 0; fi
+          rm -rf public && cp -R ../docs public && mkdir public/download
+          cp ../app/dist/* public/download/
+          npx --yes wrangler@4 deploy

@@ -1,0 +1,9 @@
+// Fast download mirror for the SafeHer site and APKs (Cloudflare Worker, static assets only).
+// GitHub's release file server is very slow from some networks in Nepal, so the
+// download buttons point here. Deployed by .github/workflows/release-apk.yml
+// (needs the CLOUDFLARE_API_TOKEN secret) or by hand: see cdn/README.md.
+{
+  "name": "safeher",
+  "compatibility_date": "2026-12-10",
+  "assets": { "directory": "./public" }
+}
