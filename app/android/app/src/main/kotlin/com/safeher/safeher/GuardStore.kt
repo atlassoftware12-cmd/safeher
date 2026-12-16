@@ -19,6 +19,7 @@ class GuardStore(ctx: Context) {
     val power get() = p.getBoolean("power", false)
     val autoCall get() = p.getBoolean("auto_call", true)
     val recordAudio get() = p.getBoolean("record_audio", true)
+    val autoSiren get() = p.getBoolean("auto_siren", false)
     val callPhone: String? get() = p.getString("call_phone", null)
     val userName get() = p.getString("user_name", null) ?: "A SafeHer user"
     val signedIn get() = p.getBoolean("signed_in", false)
@@ -48,12 +49,46 @@ class GuardStore(ctx: Context) {
         (cfg["signedIn"] as? Boolean)?.let { e.putBoolean("signed_in", it) }
         if (cfg.containsKey("callPhone")) e.putString("call_phone", cfg["callPhone"] as? String)
         (cfg["userName"] as? String)?.let { e.putString("user_name", it) }
+        (cfg["apiBase"] as? String)?.let { e.putString("api_base", it) }
+        (cfg["autoSiren"] as? Boolean)?.let { e.putBoolean("auto_siren", it) }
         @Suppress("UNCHECKED_CAST")
         (cfg["contacts"] as? List<Map<String, Any?>>)?.let { list ->
             e.putString("contacts", JSONArray(list.map { JSONObject(mapOf("name" to it["name"], "phone" to it["phone"])) }).toString())
         }
         e.apply()
     }
+
+    // --- talking to the server without the app ---------------------------------------
+
+    val apiBase: String? get() = p.getString("api_base", null)
+    var sosKey: String?
+        get() = p.getString("sos_key", null)
+        set(v) { p.edit().apply { if (v == null) remove("sos_key") else putString("sos_key", v) }.apply() }
+    val online get() = apiBase != null && sosKey != null
+
+    /** The SOS whose audio / location the service is sending (also for SOS started in the app). */
+    var uplinkAlertId: String?
+        get() = p.getString("up_alert", null)
+        set(v) { p.edit().apply { if (v == null) remove("up_alert") else putString("up_alert", v) }.commit() }
+    var uplinkShareUrl: String?
+        get() = p.getString("up_url", null)
+        set(v) { p.edit().putString("up_url", v).apply() }
+    var uplinkAudioSmsSent: Boolean
+        get() = p.getBoolean("up_audio_sms", false)
+        set(v) { p.edit().putBoolean("up_audio_sms", v).apply() }
+    /** Recording folder of this SOS, so clips of an older SOS are never sent. */
+    var uplinkSession: String?
+        get() = p.getString("up_session", null)
+        set(v) { p.edit().putString("up_session", v).apply() }
+    var uplinkUploaded: Set<String>
+        get() = p.getStringSet("up_clips", emptySet()) ?: emptySet()
+        set(v) { p.edit().putStringSet("up_clips", v).apply() }
+    var uplinkTracking: Boolean
+        get() = p.getBoolean("up_track", false)
+        set(v) { p.edit().putBoolean("up_track", v).apply() }
+
+    fun clearUplink() = p.edit().remove("up_alert").remove("up_url").remove("up_audio_sms").remove("up_session")
+        .remove("up_clips").remove("up_track").commit()
 
     fun setAppSosActive(v: Boolean) = p.edit().putBoolean("app_sos_active", v).apply()
 

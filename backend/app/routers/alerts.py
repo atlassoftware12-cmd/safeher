@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.deps import DB, CurrentUser
+from app.deps import DB, CurrentUser, SosUser
 from app.models import Alert, AlertAudio, AlertDelivery, AlertLocation, User
 from app.push import notify_contacts
 from app.schemas import AlertCreate, AlertOut, DeliveryBatch, LocationBatch, LocationIn
@@ -49,7 +49,9 @@ def _get_own(db: Session, user: User, alert_id: uuid.UUID) -> Alert:
 
 
 @router.post("", response_model=AlertOut, status_code=status.HTTP_201_CREATED)
-def create_alert(body: AlertCreate, user: CurrentUser, db: DB, background: BackgroundTasks):
+def create_alert(body: AlertCreate, user: SosUser, db: DB, background: BackgroundTasks):
+    if user.via_sos_key and body.kind != "sos":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "The SOS key can only send an SOS")
     if body.kind == "sos" and body.trigger == "manual":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "SOS trigger must be button or shake")
     if body.kind == "share" and body.trigger != "manual":
@@ -112,7 +114,7 @@ def get_alert(alert_id: uuid.UUID, user: CurrentUser, db: DB):
 
 
 @router.post("/{alert_id}/locations", status_code=status.HTTP_204_NO_CONTENT)
-def add_locations(alert_id: uuid.UUID, body: LocationBatch, user: CurrentUser, db: DB):
+def add_locations(alert_id: uuid.UUID, body: LocationBatch, user: SosUser, db: DB):
     alert = _get_own(db, user, alert_id)
     if alert.status != "active":
         raise HTTPException(status.HTTP_409_CONFLICT, "This alert has ended")
@@ -121,7 +123,7 @@ def add_locations(alert_id: uuid.UUID, body: LocationBatch, user: CurrentUser, d
 
 
 @router.post("/{alert_id}/deliveries", status_code=status.HTTP_204_NO_CONTENT)
-def report_deliveries(alert_id: uuid.UUID, body: DeliveryBatch, user: CurrentUser, db: DB):
+def report_deliveries(alert_id: uuid.UUID, body: DeliveryBatch, user: SosUser, db: DB):
     """SMS and calls happen on the phone; the app reports the real result here."""
     alert = _get_own(db, user, alert_id)
     for d in body.deliveries:
@@ -148,7 +150,7 @@ MAX_CLIPS = 30
 
 @router.put("/{alert_id}/audio/{seq}", status_code=status.HTTP_204_NO_CONTENT)
 async def upload_audio(
-    alert_id: uuid.UUID, seq: int, request: Request, user: CurrentUser, db: DB,
+    alert_id: uuid.UUID, seq: int, request: Request, user: SosUser, db: DB,
     recorded_at: datetime = Query(...), duration_ms: int | None = Query(None, ge=0, le=600_000),
 ):
     """One audio clip recorded during an SOS. PUT with the clip number, so a retry after a

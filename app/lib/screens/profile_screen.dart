@@ -147,6 +147,18 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
           ]),
         ),
         const SizedBox(height: 24),
+        const SectionLabel('Siren'),
+        Card(
+          child: SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            value: prefs.autoSiren,
+            onChanged: prefs.setAutoSiren,
+            title: const Text('Sound the siren automatically with SOS', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text('Police siren and a loud "Help! Help!" voice, even on silent. Leave off if '
+                'staying hidden could be safer; you can always start it from the SOS screen.'),
+          ),
+        ),
+        const SizedBox(height: 24),
         const SectionLabel('Audio recording'),
         Card(
           child: Column(children: [
@@ -155,7 +167,7 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
               value: prefs.recordAudio,
               onChanged: prefs.setRecordAudio,
               title: const Text('Record sound during SOS', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('Up to 15 minutes. Contacts can play it on your tracking link while the SOS is on; '
+              subtitle: const Text('Up to 15 minutes. After 10 s your contacts get an SMS link to listen, then a new clip every minute; '
                   'the server deletes it when you tap I\'m safe. Your phone keeps a copy.'),
             ),
             const Divider(indent: 16),

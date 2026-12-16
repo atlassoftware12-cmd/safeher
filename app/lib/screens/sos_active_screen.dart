@@ -164,7 +164,7 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
                 ),
                 onPressed: () => sos.setSiren(!sos.sirenOn),
                 icon: Icon(sos.sirenOn ? Icons.volume_off : Icons.campaign_outlined),
-                label: Text(sos.sirenOn ? 'Stop siren' : 'Sound loud siren'),
+                label: Text(sos.sirenOn ? 'Stop siren' : 'Police siren + "Help!" voice'),
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
@@ -325,16 +325,15 @@ class _RecordingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final on = sos.recording;
     final text = on
-        ? 'Recording sound around you${sos.audioUploaded > 0 ? ' · ${sos.audioUploaded} min shared with contacts' : ' · shared each minute'}'
-        : sos.audioUploaded > 0
-            ? 'Recording stopped · ${sos.audioUploaded} min shared with contacts'
-            : 'Sound is not being recorded';
+        ? 'Recording sound · contacts get a link to listen after 10 s'
+        : 'Sound is not being recorded';
     return Card(
       child: ListTile(
         contentPadding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
         leading: Icon(on ? Icons.mic : Icons.mic_off_outlined, color: on ? AppColors.sos : AppColors.muted),
         title: Text(text, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-        subtitle: const Text('Kept on your phone as evidence. Quiet during phone calls (Android rule).',
+        subtitle: const Text('Sent over the internet as it records, even with SafeHer closed. '
+            'Kept on your phone as evidence. Quiet during phone calls (Android rule).',
             style: TextStyle(fontSize: 12)),
         trailing: TextButton(
           onPressed: () async {

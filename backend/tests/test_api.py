@@ -210,3 +210,36 @@ def test_sos_audio_shared_while_active_and_deleted_on_end(client):
     with SessionLocal() as db:
         from app.models import AlertAudio
         assert db.query(AlertAudio).count() == 0, "clips are deleted from the server on end"
+
+
+def test_sos_key_for_background_service(client):
+    me = _setup_sos(client)
+    key = client.post("/me/sos-key", headers=me).json()["key"]
+    svc = {"X-SOS-Key": key}
+
+    # can send an SOS and add location, deliveries and audio to it...
+    a = client.post("/alerts", headers=svc, json={"kind": "sos", "trigger": "shake",
+                                                  "location": {"lat": 27.7, "lng": 85.3}})
+    assert a.status_code == 201
+    aid = a.json()["id"]
+    assert client.post(f"/alerts/{aid}/locations", headers=svc,
+                       json={"points": [{"lat": 27.71, "lng": 85.31}]}).status_code == 204
+    assert client.post(f"/alerts/{aid}/deliveries", headers=svc, json={"deliveries": [
+        {"contact_name": "Gita", "contact_phone": "+9779841000002", "channel": "sms", "status": "sent"}]}).status_code == 204
+    assert client.put(f"/alerts/{aid}/audio/0", params={"recorded_at": "2026-12-16T10:00:00Z"},
+                      content=b"abc", headers={**svc, "Content-Type": "audio/mp4"}).status_code == 204
+    # ...and the app sees the same alert
+    assert client.get("/alerts/active", headers=me).json()[0]["id"] == aid
+
+    # but nothing else
+    assert client.post("/alerts", headers=svc, json={"kind": "share", "trigger": "manual",
+                                                     "duration_minutes": 30}).status_code == 403
+    assert client.get("/alerts", headers=svc).status_code == 401
+    assert client.get("/me", headers=svc).status_code == 401
+    assert client.post(f"/alerts/{aid}/end", headers=svc).status_code == 401
+
+    # a wrong key, and a revoked key, are refused
+    assert client.post("/alerts", headers={"X-SOS-Key": "nope"}, json={"kind": "sos"}).status_code == 401
+    assert client.delete("/me/sos-key", headers=svc).status_code == 204
+    assert client.post(f"/alerts/{aid}/locations", headers=svc,
+                       json={"points": [{"lat": 1, "lng": 1}]}).status_code == 401

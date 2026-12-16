@@ -33,10 +33,13 @@ class Native {
     required String? callPhone,
     required String userName,
     required bool recordAudio,
+    required bool autoSiren,
+    required String apiBase,
     required List<Map<String, String>> contacts,
   }) =>
       _ch.invokeMethod('syncGuard', {
         'signedIn': true, 'shake': shake, 'power': power, 'autoCall': autoCall, 'recordAudio': recordAudio,
+        'autoSiren': autoSiren, 'apiBase': apiBase,
         'callPhone': callPhone, 'userName': userName, 'contacts': contacts,
       });
 
@@ -54,6 +57,17 @@ class Native {
 
   static Future<bool> siren(bool on) async => await _ch.invokeMethod<bool>('siren', on) ?? false;
   static Future<bool> sirenOn() async => await _ch.invokeMethod<bool>('sirenOn') ?? false;
+
+  /// The background service's credential for sending an SOS with the app closed.
+  static Future<bool> hasSosKey() async => await _ch.invokeMethod<bool>('hasSosKey') ?? false;
+  static Future<String?> sosKey() => _ch.invokeMethod<String>('sosKey');
+  static Future<void> setSosKey(String? key) => _ch.invokeMethod('setSosKey', key);
+
+  /// The service uploads this SOS's audio and texts contacts the listen link.
+  static Future<void> attachAlert(String id, String shareUrl) =>
+      _ch.invokeMethod('attachAlert', {'id': id, 'shareUrl': shareUrl});
+  /// SOS over: stop recording, siren and uploads.
+  static Future<void> endUplink() => _ch.invokeMethod('endUplink');
 
   /// Battery percentage, or null.
   static Future<int?> battery() async {

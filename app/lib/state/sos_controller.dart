@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -56,10 +55,7 @@ class SosController extends ChangeNotifier {
   bool sirenOn = false;
   /// Sound around her is being recorded (one-minute clips, uploaded for contacts).
   bool recording = false;
-  int audioUploaded = 0;
-  Timer? _audioTimer;
-  final Set<String> _uploadedClips = {};
-  bool _uploadingAudio = false;
+  Timer? _waitNative;
 
   bool get sosActive => sos != null || sosPending;
   bool get sharing => share != null;
@@ -103,7 +99,7 @@ class SosController extends ChangeNotifier {
       }
       if (sosActive) {
         recording = await Native.recordingRunning();
-        _ensureAudioUploads();
+        sirenOn = await Native.sirenOn();
       }
       notifyListeners();
     } catch (_) {}
@@ -123,6 +119,7 @@ class SosController extends ChangeNotifier {
       ..addAll([for (final c in contacts) LocalDelivery(c, 'sms', SendState.sending)]);
     notifyListeners();
     if (prefs.recordAudio) unawaited(startRecording());
+    if (prefs.autoSiren) unawaited(setSiren(true));
 
     final access = await LocationService.ensureAccess();
     final pos = access == LocationAccess.granted ? await LocationService.current() : null;
@@ -143,6 +140,7 @@ class SosController extends ChangeNotifier {
       sos = created;
       sosPending = false;
       sosStartedAt = created.startedAt;
+      _attach(created);
     }
     notifyListeners();
 
@@ -214,10 +212,62 @@ class SosController extends ChangeNotifier {
       }
       await Native.setAppSosActive(true);
       recording = await Native.recordingRunning();
-      _ensureAudioUploads();
+      sirenOn = await Native.sirenOn();
       notifyListeners();
-      if (alreadyShown) return;
 
+      final alertId = rec['alertId'] as String?;
+      if (alertId != null) {
+        // The service already created the alert, texted the live link and is sending
+        // audio: just show it and add the app's own location tracking.
+        await _loadNativeAlert(alertId);
+        return;
+      }
+      if (alreadyShown) return;
+      if (rec['online'] == true) {
+        // The service is still trying to reach the server: wait for it rather than
+        // creating a second alert and texting the link twice.
+        _waitNative?.cancel();
+        _waitNative = Timer.periodic(const Duration(seconds: 5), (_) => _pollNative(trigger));
+        return;
+      }
+      await _createFromApp(trigger);
+    } finally {
+      _adopting = false;
+    }
+  }
+
+  Future<void> _pollNative(String trigger) async {
+    final rec = await Native.takeNativeSos();
+    if (rec == null || sos != null) return _waitNative?.cancel();
+    if (rec['alertId'] != null) {
+      _waitNative?.cancel();
+      await _loadNativeAlert(rec['alertId'] as String);
+    } else if (rec['online'] != true) {
+      _waitNative?.cancel(); // the service gave up (e.g. sign-in expired): the app takes over
+      await _createFromApp(trigger);
+    }
+  }
+
+  Future<void> _loadNativeAlert(String id) async {
+    try {
+      final a = Alert.fromJson(await api.get('/alerts/$id'));
+      sos = a;
+      sosPending = false;
+      sosStartedAt = a.startedAt;
+      for (final d in deliveries) {
+        d.reported = true; // the service reported them
+      }
+      await Native.clearNativeSos();
+      notifyListeners();
+      if (await LocationService.ensureAccess() == LocationAccess.granted) _ensureTracking();
+    } on ApiException catch (e) {
+      serverProblem = e.message; // offline right now: resume() picks it up later
+      notifyListeners();
+    }
+  }
+
+  Future<void> _createFromApp(String trigger) async {
+    try {
       final access = await LocationService.ensureAccess();
       if (access == LocationAccess.granted) {
         final pos = await LocationService.current(timeout: const Duration(seconds: 5));
@@ -249,7 +299,7 @@ class SosController extends ChangeNotifier {
       _pendingPoints.clear();
       notifyListeners();
       unawaited(Native.clearNativeSos().catchError((_) {})); // the server has it now
-      unawaited(_uploadAudio()); // clips recorded before the server answered
+      _attach(a);
       final name = session.user?.firstName ?? 'I';
       await _smsAll(session.contacts, 'SafeHer: live location for $name\'s SOS: ${a.shareUrl}', track: false);
       await _reportDeliveries();
@@ -285,12 +335,10 @@ class SosController extends ChangeNotifier {
       await _smsAll(session.contacts, '$name is safe now. Thank you. (SafeHer)', track: false);
     }
     if (a != null) _queue.remove(a.id);
-    await setSiren(false);
-    await stopRecording();
-    _audioTimer?.cancel();
-    _audioTimer = null;
-    _uploadedClips.clear();
-    audioUploaded = 0;
+    _waitNative?.cancel();
+    await Native.endUplink(); // stops recording, siren and the service's uploads
+    recording = false;
+    sirenOn = false;
     await Native.clearNativeSos();
     sos = null;
     sosPending = false;
@@ -491,10 +539,13 @@ class SosController extends ChangeNotifier {
 
   // --- audio recording ------------------------------------------------------------------
 
+  /// Hands the alert to the background service, which uploads the audio clips (the first
+  /// after 10 s), texts contacts a link to listen, and keeps going with the app closed.
+  void _attach(Alert a) => unawaited(Native.attachAlert(a.id, a.shareUrl).catchError((_) {}));
+
   Future<void> startRecording() async {
     recording = await Native.startRecording();
     notifyListeners();
-    _ensureAudioUploads();
   }
 
   Future<void> stopRecording() async {
@@ -502,45 +553,6 @@ class SosController extends ChangeNotifier {
     await Native.stopRecording();
     recording = false;
     notifyListeners();
-    unawaited(_uploadAudio()); // the clip just finished
-  }
-
-  void _ensureAudioUploads() {
-    if (!sosActive) return;
-    _audioTimer ??= Timer.periodic(const Duration(seconds: 20), (_) => _uploadAudio());
-  }
-
-  /// Sends each finished one-minute clip to the server, where contacts can play it on the
-  /// tracking page. Clips stay on the phone either way; retries are safe (PUT by number).
-  Future<void> _uploadAudio() async {
-    final a = sos;
-    if (a == null || _uploadingAudio) return;
-    _uploadingAudio = true;
-    try {
-      final session = await Native.latestRecording();
-      final since = (sosStartedAt ?? a.startedAt).subtract(const Duration(minutes: 2));
-      recording = session?.recording ?? false;
-      for (final c in session?.clips ?? const <RecordingClip>[]) {
-        final key = '${a.id}/${session!.id}/${c.seq}';
-        if (_uploadedClips.contains(key) || c.recordedAt.isBefore(since)) continue;
-        final bytes = await File(c.path).readAsBytes();
-        await api.putBytes(
-          '/alerts/${a.id}/audio/${c.seq}'
-          '?recorded_at=${Uri.encodeQueryComponent(c.recordedAt.toUtc().toIso8601String())}'
-          '&duration_ms=${c.duration.inMilliseconds}',
-          bytes, 'audio/mp4',
-        );
-        _uploadedClips.add(key);
-        audioUploaded = _uploadedClips.length;
-      }
-    } on ApiException catch (e) {
-      if (e.status == 409) _audioTimer?.cancel(); // ended, or the limit for this alert
-    } catch (_) {
-      // file or channel problem: try again on the next tick
-    } finally {
-      _uploadingAudio = false;
-      notifyListeners();
-    }
   }
 
   /// Loud alarm, even on silent, to scare someone off or get attention nearby.
@@ -551,7 +563,7 @@ class SosController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _audioTimer?.cancel();
+    _waitNative?.cancel();
     _track?.cancel();
     _retry?.cancel();
     _shareExpiry?.cancel();

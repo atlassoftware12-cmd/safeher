@@ -63,6 +63,10 @@ class Api {
   Future<dynamic> patch(String path, [Object? body]) => _send('PATCH', path, body: body);
   Future<dynamic> delete(String path, [Object? body]) => _send('DELETE', path, body: body);
 
+  /// Revokes this phone's SOS key (the key itself is the credential).
+  Future<void> revokeSosKey(String key) =>
+      _send('DELETE', '/me/sos-key', auth: false, headers: {'X-SOS-Key': key}, timeout: const Duration(seconds: 10));
+
   /// Uploads a file's bytes as-is (audio clips). Long timeout for slow mobile data.
   Future<dynamic> putBytes(String path, List<int> bytes, String contentType) =>
       _send('PUT', path, bytes: bytes, contentType: contentType, timeout: const Duration(seconds: 60));
@@ -78,10 +82,11 @@ class Api {
   }
 
   Future<dynamic> _send(String method, String path,
-      {Object? body, List<int>? bytes, String? contentType, bool auth = true,
+      {Object? body, List<int>? bytes, String? contentType, bool auth = true, Map<String, String>? headers,
       Duration timeout = const Duration(seconds: 15), bool retried = false}) async {
     final req = http.Request(method, Uri.parse('${Config.apiBaseUrl}$path'));
     req.headers['Accept'] = 'application/json';
+    if (headers != null) req.headers.addAll(headers);
     if (body != null) {
       req.headers['Content-Type'] = 'application/json';
       req.body = jsonEncode(body);

@@ -50,6 +50,7 @@ class Session extends ChangeNotifier {
     status = SessionStatus.signedIn;
     notifyListeners();
     PushService.register(api);
+    ensureSosKey();
   }
 
   Future<void> login(String phone, String password) async {
@@ -70,6 +71,19 @@ class Session extends ChangeNotifier {
     status = SessionStatus.signedIn;
     notifyListeners();
     PushService.register(api);
+    ensureSosKey();
+  }
+
+  /// Gives the background service its own SOS key (once per phone), so an SOS sent with
+  /// the app closed can still create the live link and upload audio over the internet.
+  Future<void> ensureSosKey() async {
+    try {
+      if (await Native.hasSosKey()) return;
+      final r = await api.post('/me/sos-key') as Map<String, dynamic>;
+      await Native.setSosKey(r['key'] as String);
+    } catch (_) {
+      // offline: tried again at the next launch
+    }
   }
 
   Future<void> logout() async {
@@ -80,8 +94,10 @@ class Session extends ChangeNotifier {
         await api.postPublic('/auth/logout', {'refresh_token': refresh});
       } catch (_) {}
     }
+    final key = await Native.sosKey().catchError((_) => null);
+    if (key != null) await api.revokeSosKey(key).catchError((_) {});
     await api.clearTokens();
-    await Native.signOut().catchError((_) {}); // stop shake / power SOS on this phone
+    await Native.signOut().catchError((_) {}); // stop shake / power SOS, forget the key
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('cache_user');
     await prefs.remove('cache_contacts');

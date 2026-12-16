@@ -125,10 +125,37 @@ class MainActivity : FlutterActivity() {
                 }
                 "guardRunning" -> result.success(GuardService.running)
                 "siren" -> {
-                    if (call.arguments as Boolean) Emergency.startSiren(this) else Emergency.stopSiren(this)
-                    result.success(Emergency.sirenOn)
+                    if (call.arguments as Boolean) Siren.start(this) else Siren.stop(this)
+                    result.success(Siren.on)
                 }
-                "sirenOn" -> result.success(Emergency.sirenOn)
+                "sirenOn" -> result.success(Siren.on)
+                "hasSosKey" -> result.success(GuardStore(this).sosKey != null)
+                "sosKey" -> result.success(GuardStore(this).sosKey)
+                "setSosKey" -> {
+                    GuardStore(this).sosKey = call.arguments as String?
+                    result.success(null)
+                }
+                "attachAlert" -> {
+                    // An SOS created in the app: the service sends its audio from now on.
+                    val store = GuardStore(this)
+                    val id = call.argument<String>("id")!!
+                    if (store.uplinkAlertId != id) {
+                        store.uplinkUploaded = emptySet()
+                        store.uplinkAudioSmsSent = false
+                    }
+                    store.uplinkAlertId = id
+                    store.uplinkShareUrl = call.argument<String>("shareUrl")
+                    AudioRecorder.sessionId?.let { store.uplinkSession = it }
+                    GuardService.sync(this, fromUi = true)
+                    result.success(null)
+                }
+                "endUplink" -> {
+                    AudioRecorder.stop()
+                    Siren.stop(this)
+                    GuardStore(this).clearUplink()
+                    GuardService.sync(this, fromUi = true)
+                    result.success(null)
+                }
                 "battery" -> result.success(Emergency.battery(this))
                 "startRecording" -> {
                     if (!AudioRecorder.hasPermission(this)) result.success(false)

@@ -151,40 +151,4 @@ object Emergency {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vib?.vibrate(VibrationEffect.createWaveform(pattern, 0))
         else @Suppress("DEPRECATION") vib?.vibrate(pattern, 0)
     }
-
-    // --- siren -----------------------------------------------------------------------
-
-    private var ringtone: Ringtone? = null
-    private var savedVolume: Int? = null
-
-    val sirenOn get() = ringtone?.isPlaying == true
-
-    /** Loud alarm sound on the alarm stream, so it plays even when the phone is on silent. */
-    fun startSiren(ctx: Context) {
-        if (sirenOn) return
-        val uri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        val r = RingtoneManager.getRingtone(ctx.applicationContext, uri) ?: return
-        r.audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) r.isLooping = true
-        val am = ctx.getSystemService(AudioManager::class.java)
-        runCatching {
-            savedVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
-            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
-        }
-        r.play()
-        ringtone = r
-    }
-
-    fun stopSiren(ctx: Context) {
-        ringtone?.stop()
-        ringtone = null
-        val v = savedVolume ?: return
-        savedVolume = null
-        runCatching { ctx.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, v, 0) }
-    }
 }

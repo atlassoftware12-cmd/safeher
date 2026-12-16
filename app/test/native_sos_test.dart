@@ -119,11 +119,46 @@ void main() {
     expect(reported.map((d) => d['channel']), unorderedEquals(['sms', 'sms', 'call']));
     expect(reported.where((d) => d['status'] == 'failed').single['detail'], 'No mobile network');
 
-    // the clip the service recorded goes to the server for contacts to hear
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    // the service takes over the audio for this alert (uploads, listen-link SMS)
     expect(sos.recording, isTrue);
-    expect(audio.keys, ['0']);
-    expect(audio['0'], [0, 0, 0, 24, 102, 116, 121, 112]);
+    final attach = native.singleWhere((c) => c.method == 'attachAlert');
+    expect(attach.arguments, {'id': 'a1', 'shareUrl': 'https://x.test/t/tok'});
+    sos.dispose();
+  });
+
+  test('shows an alert the service already created online, without texting again', () async {
+    pending!['alertId'] = 'a9';
+    pending!['online'] = true;
+    final api = Api(client: MockClient((req) async {
+      if (req.method == 'GET' && req.url.path == '/alerts/a9') {
+        return http.Response(jsonEncode({
+          'id': 'a9', 'kind': 'sos', 'trigger': 'power', 'status': 'active',
+          'share_url': 'https://x.test/t/n9', 'started_at': DateTime.now().toUtc().toIso8601String(),
+        }), 200);
+      }
+      return http.Response('{"detail":"unexpected ${req.method} ${req.url.path}"}', 500);
+    }));
+    await api.saveTokens({'access_token': 'a', 'refresh_token': 'r'});
+    final session = Session(api)..contacts = [Contact(id: 'c1', name: 'Asha', phone: '+9779812345678')];
+    final sos = SosController(api, session, Prefs());
+
+    await sos.adoptNativeSos();
+
+    expect(sos.sos?.id, 'a9');
+    expect(sos.sosPending, isFalse);
+    expect(native.where((c) => c.method == 'sendSms'), isEmpty, reason: 'the service already texted everyone');
+    expect(sos.deliveries.every((d) => d.reported), isTrue, reason: 'the service reported them');
+    expect(pending, isNull);
+    sos.dispose();
+  });
+
+  test('waits for the service while it is still reaching the server', () async {
+    pending!['online'] = true;
+    final api = Api(client: MockClient((_) async => fail('the app must not create a second alert')));
+    final sos = SosController(api, Session(api), Prefs());
+    await sos.adoptNativeSos();
+    expect(sos.sosPending, isTrue);
+    expect(native.where((c) => c.method == 'sendSms'), isEmpty);
     sos.dispose();
   });
 

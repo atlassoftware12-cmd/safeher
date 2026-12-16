@@ -159,3 +159,17 @@ class AlertAudio(Base):
     content_type: Mapped[str] = mapped_column(String(32))
     data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = _ts()
+
+
+class SosKey(Base):
+    """A key the phone's background service uses to send an SOS while the app is closed
+    (it can't use the app's short-lived sign-in). It can only create an SOS and add
+    location, audio and delivery results to it. Stored hashed; revoked on sign-out."""
+
+    __tablename__ = "sos_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = _ts()
+    revoked_at: Mapped[datetime | None] = _ts(nullable=True)

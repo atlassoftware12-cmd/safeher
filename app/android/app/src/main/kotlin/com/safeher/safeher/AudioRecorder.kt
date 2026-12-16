@@ -20,7 +20,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Records the sound around her during an SOS, as one-minute AAC clips
+ * Records the sound around her during an SOS: a 10-second first clip, then one-minute AAC clips
  * (files/recordings/<start time>/clip-000.m4a ...). Clips are small (~250 KB), so each one
  * can be uploaded for contacts as soon as it is finished, and a lost phone loses at most
  * the current minute. Runs inside [GuardService], so it continues with the app closed.
@@ -29,8 +29,10 @@ import java.util.Locale
  * the automatic call is in progress are quiet; recording before and after it is normal.
  */
 object AudioRecorder {
+    /** The first clip is short so contacts can hear something within seconds. */
+    private const val FIRST_CLIP_MS = 10_000L
     private const val CLIP_MS = 60_000L
-    const val MAX_CLIPS = 15 // 15 minutes per SOS
+    const val MAX_CLIPS = 16 // 10 s + 15 minutes per SOS
 
     private val main = Handler(Looper.getMainLooper())
     private var recorder: MediaRecorder? = null
@@ -40,6 +42,12 @@ object AudioRecorder {
     private var app: Context? = null
 
     val running get() = recorder != null
+    /** Folder name of the session being recorded (or last recorded in this process). */
+    val sessionId: String? get() = dir?.name
+    /** Called on the main thread each time a clip is finished and ready to upload. */
+    var onClipFinished: (() -> Unit)? = null
+
+    fun isCurrent(f: File) = running && f == current
     var startedAt = 0L
         private set
 
@@ -75,7 +83,7 @@ object AudioRecorder {
             r.start()
             recorder = r
             current = f
-            main.postDelayed(::rotate, CLIP_MS)
+            main.postDelayed(::rotate, if (seq == 0) FIRST_CLIP_MS else CLIP_MS)
             true
         } catch (_: Exception) {
             r.release()
@@ -97,6 +105,7 @@ object AudioRecorder {
         }
         r.release()
         current = null
+        onClipFinished?.invoke()
     }
 
     private fun rotate() {
@@ -135,7 +144,7 @@ object AudioRecorder {
             }))
     }
 
-    private fun durationMs(f: File): Long = runCatching {
+    fun durationMs(f: File): Long = runCatching {
         MediaMetadataRetriever().run {
             setDataSource(f.path)
             val d = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L

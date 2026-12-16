@@ -55,6 +55,7 @@ class GuardService : Service(), SensorEventListener {
         const val ACTION_CHECKIN_SAFE = "com.safeher.safeher.CHECKIN_SAFE"
         const val ACTION_CHECKIN_EXTEND = "com.safeher.safeher.CHECKIN_EXTEND"
         const val ACTION_RECORD_START = "com.safeher.safeher.RECORD_START"
+        const val ACTION_SIREN = "com.safeher.safeher.SIREN"
         const val EXTRA_FROM_UI = "from_ui"
         private const val GUARD_ID = 41
         private const val SOS_ID = 42
@@ -69,7 +70,7 @@ class GuardService : Service(), SensorEventListener {
         fun sync(ctx: Context, fromUi: Boolean) {
             val store = GuardStore(ctx)
             val i = Intent(ctx, GuardService::class.java).setAction(ACTION_SYNC).putExtra(EXTRA_FROM_UI, fromUi)
-            if (store.wanted || store.pending != null) {
+            if (store.wanted || store.pending != null || store.uplinkAlertId != null) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
                 } catch (_: Exception) {
@@ -93,6 +94,7 @@ class GuardService : Service(), SensorEventListener {
     }
 
     private lateinit var store: GuardStore
+    private lateinit var uplink: SosUplink
     private val main = Handler(Looper.getMainLooper())
     private var sensors: SensorManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -122,6 +124,8 @@ class GuardService : Service(), SensorEventListener {
     override fun onCreate() {
         super.onCreate()
         store = GuardStore(this)
+        uplink = SosUplink(this, store)
+        AudioRecorder.onClipFinished = { uplink.kick() }
         createChannels()
         running = true
     }
@@ -132,7 +136,11 @@ class GuardService : Service(), SensorEventListener {
         when (intent?.action) {
             ACTION_CANCEL -> cancelCountdown()
             ACTION_SEND_NOW -> if (countdownLeft > 0) fire(countdownKind)
-            ACTION_RECORD_START -> if (micAllowed) AudioRecorder.start(this)
+            ACTION_RECORD_START -> if (micAllowed) {
+                AudioRecorder.start(this)
+                AudioRecorder.sessionId?.let { if (store.uplinkAlertId != null) store.uplinkSession = it }
+            }
+            ACTION_SIREN -> if (Siren.on) Siren.stop(this) else Siren.start(this)
             ACTION_CHECKIN_SAFE -> {
                 store.checkInDeadline = null
                 if (countdownKind == "timer") cancelCountdown()
@@ -154,6 +162,8 @@ class GuardService : Service(), SensorEventListener {
         stopShake()
         stopPower()
         stopCheckIn()
+        uplink.stop()
+        AudioRecorder.onClipFinished = null
         AudioRecorder.stop()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -231,7 +241,9 @@ class GuardService : Service(), SensorEventListener {
     }
 
     private fun applySettings() {
-        if (!store.wanted && store.pending == null && countdownLeft == 0 && !sending && !AudioRecorder.running) {
+        if (store.uplinkAlertId != null) uplink.start() else uplink.stop()
+        if (!store.wanted && store.pending == null && countdownLeft == 0 && !sending && !AudioRecorder.running &&
+            store.uplinkAlertId == null && !Siren.on) {
             stopSelf()
             return
         }
@@ -405,47 +417,135 @@ class GuardService : Service(), SensorEventListener {
         applySettings()
     }
 
+    // One SOS at a time: what has happened so far.
+    private var record: JSONObject? = null
+    private var smsDone = false
+    private var smsStarted = false
+    private var createTries = 0
+
     private fun fire(kind: String) {
         countdownLeft = 0
         main.removeCallbacksAndMessages(null)
         if (sending) return
         sending = true
+        smsDone = false
+        smsStarted = false
+        createTries = 0
         val contacts = store.contacts
-        val startedAt = System.currentTimeMillis()
-        val record = JSONObject().put("startedAt", startedAt).put("trigger", kind)
+        val rec = JSONObject().put("startedAt", System.currentTimeMillis()).put("trigger", kind)
+            .put("online", store.online)
             .put("deliveries", JSONArray(contacts.map { JSONObject().put("name", it.name).put("phone", it.phone).put("status", "sending") }))
-        store.pending = record
+        record = rec
+        store.pending = rec
         showSos("Sending SOS…", "Getting your location and texting your contacts.", false)
         vibrate(1000)
         if (store.recordAudio && micAllowed && AudioRecorder.start(this)) {
-            record.put("recording", true)
+            rec.put("recording", true)
             getSystemService(NotificationManager::class.java).notify(GUARD_ID, guardNotification())
         }
+        if (store.autoSiren) Siren.start(this)
 
         Emergency.locate(this, 8_000) { loc ->
-            if (loc != null) record.put("lat", loc.latitude).put("lng", loc.longitude)
+            if (loc != null) rec.put("lat", loc.latitude).put("lng", loc.longitude)
                 .put("accuracy", loc.accuracy.toDouble()).put("fixTime", loc.time)
-            store.pending = record
-            val message = sosMessage(loc)
-            val results = arrayOfNulls<JSONObject>(contacts.size)
-            var left = contacts.size
-            if (left == 0) return@locate afterSms(record, emptyList())
-            contacts.forEachIndexed { i, c ->
-                SmsSender.send(this, c.phone, message) { err ->
-                    results[i] = JSONObject().put("name", c.name).put("phone", c.phone)
-                        .put("status", if (err == null) "sent" else "failed").apply { if (err != null) put("detail", err) }
-                    left -= 1
-                    if (left == 0) afterSms(record, results.filterNotNull())
-                }
+            store.pending = rec
+            uplink.seed(loc)
+            if (store.online) {
+                createAlert(kind, loc)
+                // A sleeping server can take ~50 s to answer: SMS goes out after 8 s at most,
+                // and the live link follows in a second SMS when the server is reached.
+                main.postDelayed({ sendSos(loc) }, 8_000)
+            } else {
+                sendSos(loc)
             }
         }
     }
 
-    private fun afterSms(record: JSONObject, results: List<JSONObject>) {
-        record.put("deliveries", JSONArray(results))
+    /** Creates the live-tracking alert with this phone's SOS key; retries while offline. */
+    private fun createAlert(kind: String, loc: Location?) {
+        val body = JSONObject().put("kind", "sos").put("trigger", kind)
+        if (loc != null) body.put("location", SosUplink.point(loc))
+        createTries += 1
+        ServerClient.async(store, "POST", "/alerts", body) { r ->
+            val rec = record ?: return@async
+            val json = r.json
+            if (r.ok && json != null) {
+                val id = json.getString("id")
+                val url = json.getString("share_url")
+                rec.put("alertId", id).put("shareUrl", url)
+                store.pending = rec
+                uplink.attach(id, url, AudioRecorder.sessionId, track = true)
+                if (!smsStarted) sendSos(loc) // within 8 s: the first SMS carries the link
+                else textLiveLink(url)
+                if (smsDone) reportDeliveries()
+                MainActivity.dispatchNativeSos()
+            } else if (r.status == 0 || r.status >= 500) {
+                // Offline or server waking up: keep trying for ~15 minutes.
+                if (createTries < 60) main.postDelayed({ createAlert(kind, loc) }, 15_000)
+                else { rec.put("online", false); store.pending = rec }
+            } else {
+                // 401 (key revoked) / 409 etc.: the app will create it when opened.
+                rec.put("online", false)
+                store.pending = rec
+            }
+        }
+    }
+
+    private fun sendSos(loc: Location?) {
+        if (smsStarted) return
+        smsStarted = true
+        val rec = record ?: return
+        val contacts = store.contacts
+        val message = sosMessage(loc, rec.optString("shareUrl").ifEmpty { null })
+        val results = arrayOfNulls<JSONObject>(contacts.size)
+        var left = contacts.size
+        if (left == 0) return afterSms(rec, emptyList())
+        contacts.forEachIndexed { i, c ->
+            SmsSender.send(this, c.phone, message) { err ->
+                results[i] = JSONObject().put("name", c.name).put("phone", c.phone)
+                    .put("status", if (err == null) "sent" else "failed").apply { if (err != null) put("detail", err) }
+                left -= 1
+                if (left == 0) afterSms(rec, results.filterNotNull())
+            }
+        }
+    }
+
+    private fun textLiveLink(url: String) {
+        val msg = "SafeHer: live location for ${store.userName}'s SOS: $url"
+        store.contacts.forEach { c -> SmsSender.send(this, c.phone, msg) { } }
+    }
+
+    /** SMS and call results go into the alert's history on the server. */
+    private fun reportDeliveries() {
+        val rec = record ?: return
+        val id = rec.optString("alertId").ifEmpty { null } ?: return
+        if (rec.optBoolean("reported")) return
+        val list = JSONArray()
+        val ds = rec.getJSONArray("deliveries")
+        for (i in 0 until ds.length()) {
+            val d = ds.getJSONObject(i)
+            if (d.getString("status") == "sending") continue
+            list.put(JSONObject().put("contact_name", d.getString("name")).put("contact_phone", d.getString("phone"))
+                .put("channel", "sms").put("status", d.getString("status"))
+                .apply { d.optString("detail").ifEmpty { null }?.let { put("detail", it.take(300)) } })
+        }
+        rec.optString("called").ifEmpty { null }?.let { phone ->
+            val name = store.contacts.firstOrNull { it.phone == phone }?.name ?: "Trusted contact"
+            list.put(JSONObject().put("contact_name", name).put("contact_phone", phone).put("channel", "call")
+                .put("status", "sent").put("detail", "Called automatically"))
+        }
+        rec.put("reported", true)
+        store.pending = rec
+        ServerClient.async(store, "POST", "/alerts/$id/deliveries", JSONObject().put("deliveries", list)) { r ->
+            if (!r.ok) { rec.put("reported", false); store.pending = rec }
+        }
+    }
+
+    private fun afterSms(rec: JSONObject, results: List<JSONObject>) {
+        rec.put("deliveries", JSONArray(results))
         val sent = results.count { it.getString("status") == "sent" }
 
-        // Open the app (if Android lets it) so it starts live tracking right away.
+        // Open the app (if Android lets it) so the SOS screen is ready when she looks.
         val opened = Settings.canDrawOverlays(this) && runCatching {
             startActivity(Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -455,29 +555,39 @@ class GuardService : Service(), SensorEventListener {
         val phone = store.callPhone
         var called: String? = null
         if (store.autoCall && phone != null) {
-            // The call screen comes on top of the app; the app keeps tracking behind it.
             if (Emergency.placeCall(this, phone)) called = phone
         }
-        if (called != null) record.put("called", called)
-        store.pending = record
+        if (called != null) rec.put("called", called)
+        store.pending = rec
+        smsDone = true
         sending = false
+        reportDeliveries()
 
+        val online = rec.has("alertId")
         val text = buildString {
             append(if (sent == results.size) "Texted all $sent contacts" else "Texted $sent of ${results.size} contacts")
             if (called != null) append(" · calling")
-            append(if (opened) ". Live tracking is starting." else ". Tap to start live tracking.")
+            append(
+                when {
+                    online -> ". Live location and sound are being shared."
+                    store.online -> ". Live link follows when the internet connects."
+                    opened -> ". Live tracking is starting."
+                    else -> ". Tap to start live tracking."
+                }
+            )
         }
         showSos("SOS sent", text, true)
         MainActivity.dispatchNativeSos()
         applySettings()
     }
 
-    private fun sosMessage(loc: Location?): String {
+    private fun sosMessage(loc: Location?, link: String?): String {
         val b = StringBuilder("SOS from ${store.userName} (SafeHer). ")
         b.append(if (countdownKind == "timer") "I did not check in safely as planned. Please contact me now."
                  else "I need help, please contact me now.")
+        if (link != null) b.append("\nLive location: ").append(link)
         if (loc != null) b.append("\nLast seen: ").append(Emergency.mapsLink(loc.latitude, loc.longitude))
-        else b.append("\nMy location is not available yet. Please call me.")
+        else if (link == null) b.append("\nMy location is not available yet. Please call me.")
         Emergency.battery(this)?.let { b.append("\nPhone battery: $it%") }
         return b.toString()
     }
@@ -493,6 +603,7 @@ class GuardService : Service(), SensorEventListener {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(!done)
             .setContentIntent(openApp(native = true))
+            .addAction(Notification.Action.Builder(null, "Siren on / off", serviceIntent(ACTION_SIREN)).build())
             .build()
         getSystemService(NotificationManager::class.java).notify(SOS_ID, n)
     }
