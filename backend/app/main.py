@@ -3,7 +3,7 @@ from sqlalchemy import text
 
 from app.db import engine
 from app.push import push_enabled
-from app.routers import alerts, auth, contacts, tracking, users
+from app.routers import alerts, auth, blood, contacts, tracking, users
 
 app = FastAPI(title="SafeHer API", version="1.0.0")
 
@@ -12,6 +12,7 @@ app.include_router(users.router)
 app.include_router(contacts.router)
 app.include_router(alerts.router)
 app.include_router(tracking.router)
+app.include_router(blood.router)
 
 
 @app.get("/health", tags=["health"])

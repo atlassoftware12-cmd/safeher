@@ -128,6 +128,18 @@ class GuardService : Service(), SensorEventListener {
         AudioRecorder.onClipFinished = { uplink.kick() }
         createChannels()
         running = true
+        main.postDelayed(bloodTick, 20_000)
+    }
+
+    // While the service runs anyway, check blood requests every 3 minutes (WorkManager
+    // alone can only do every 15), so a critical request reaches donors quickly.
+    private val bloodIo = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val bloodTick = object : Runnable {
+        override fun run() {
+            val app = applicationContext
+            bloodIo.execute { BloodAlerts.check(app) }
+            main.postDelayed(this, 180_000)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -166,6 +178,7 @@ class GuardService : Service(), SensorEventListener {
         AudioRecorder.onClipFinished = null
         AudioRecorder.stop()
         main.removeCallbacksAndMessages(null)
+        bloodIo.shutdown()
         super.onDestroy()
     }
 

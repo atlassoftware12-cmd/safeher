@@ -43,7 +43,7 @@ jobs:
         run: |
           flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 \
             --dart-define=API_BASE_URL=https://safeher-api-ut5l.onrender.com \
-            --dart-define=CONFIG_URL=https://atlassoftware12-cmd.github.io/safeher/config.json
+            --dart-define=CONFIG_URL=https://safeher.atlassoftware12.workers.dev/config.json
       - uses: actions/upload-artifact@v4
         with:
           name: SafeHer-test-apk

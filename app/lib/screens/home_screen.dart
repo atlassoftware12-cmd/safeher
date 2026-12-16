@@ -70,7 +70,7 @@ class HomeScreen extends StatelessWidget {
             Notice(
               icon: Icons.person_add_alt, tone: Tone.warn,
               text: 'Add at least one trusted contact so SOS has someone to alert.',
-              action: 'Add', onAction: () => onOpenTab(2),
+              action: 'Add', onAction: () => onOpenTab(3),
             )
           else if (sos.sharing)
             Notice(

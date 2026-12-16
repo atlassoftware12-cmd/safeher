@@ -20,6 +20,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         const val EXTRA_NATIVE_SOS = "native_sos"
         private var channel: MethodChannel? = null
+        /** A notification asked to open a tab ("blood"); the app takes it when ready. */
+        @Volatile private var pendingTab: String? = null
         @Volatile private var onScreen = false
 
         /** Hands a shake / power trigger to the app if it is on screen. Returns false if it isn't. */
@@ -47,6 +49,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         createAlertChannel()
         showOverLockIfSos(intent)
+        pendingTab = intent?.getStringExtra(BloodAlerts.EXTRA_OPEN)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -54,6 +57,10 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         showOverLockIfSos(intent)
         if (intent.getBooleanExtra(EXTRA_NATIVE_SOS, false)) dispatchNativeSos()
+        intent.getStringExtra(BloodAlerts.EXTRA_OPEN)?.let { tab ->
+            pendingTab = null
+            channel?.invokeMethod("onOpenTab", tab) ?: run { pendingTab = tab }
+        }
     }
 
     override fun onResume() {
@@ -104,7 +111,17 @@ class MainActivity : FlutterActivity() {
                     @Suppress("UNCHECKED_CAST")
                     GuardStore(this).save(call.arguments as Map<String, Any?>)
                     GuardService.sync(this, fromUi = true)
+                    BloodAlerts.schedule(this, true)
                     result.success(null)
+                }
+                "bloodCheckNow" -> {
+                    val app = applicationContext
+                    Thread { BloodAlerts.check(app) }.start()
+                    result.success(null)
+                }
+                "takeOpenTab" -> {
+                    result.success(pendingTab)
+                    pendingTab = null
                 }
                 "setAppSosActive" -> {
                     GuardStore(this).setAppSosActive(call.arguments as Boolean)
@@ -118,6 +135,7 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "signOut" -> {
+                    BloodAlerts.schedule(this, false)
                     GuardStore(this).clear()
                     GuardService.clearSosNotification(this)
                     GuardService.sync(this, fromUi = true)

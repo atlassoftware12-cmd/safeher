@@ -70,6 +70,11 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    // Blood request notifications with the app closed (BloodAlerts.kt).
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+}
+
 // Push notifications need android/app/google-services.json from your Firebase project.
 // Without it the app still builds and runs; SOS then uses SMS only.
 if (file("google-services.json").exists()) {

@@ -2,7 +2,8 @@
 
 `https://safeher.atlassoftware12.workers.dev` serves the download page from `docs/`
 and the APKs of the latest release, so phones download from Cloudflare instead of
-GitHub's slow release file server.
+GitHub's slow release file server. `worker.js` also pings the API every 10 minutes
+(cron) so the free Render server never sleeps, and the app reads `config.json` from here.
 
 The release workflow builds `public/` and deploys it on every `v*` tag. By hand:
 

@@ -35,6 +35,19 @@ class Session extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    // Open at once with the saved profile and contacts; refresh from the server
+    // behind the scenes. (A sleeping free server can take a minute to answer, and
+    // SOS by SMS needs nothing from it.)
+    if (await _loadCache()) {
+      status = SessionStatus.signedIn;
+      notifyListeners();
+      _refreshInBackground().then((_) {
+        if (status != SessionStatus.signedIn) return;
+        PushService.register(api);
+        ensureSosKey();
+      });
+      return;
+    }
     try {
       await _loadUser();
     } on ApiException catch (e) {
@@ -44,9 +57,6 @@ class Session extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      // Offline at launch: stay signed in with the cached profile and contacts,
-      // so SOS by SMS still works without internet.
-      await _loadCache();
     }
     status = SessionStatus.signedIn;
     notifyListeners();
@@ -119,14 +129,32 @@ class Session extends ChangeNotifier {
     await loadContacts();
   }
 
-  Future<void> _loadCache() async {
+  /// Saved profile and contacts; false if there is no saved profile.
+  Future<bool> _loadCache() async {
     final prefs = await SharedPreferences.getInstance();
     final u = prefs.getString('cache_user');
     final c = prefs.getString('cache_contacts');
-    if (u != null) user = User.fromJson(jsonDecode(u));
+    if (u == null) return false;
+    user = User.fromJson(jsonDecode(u));
     if (c != null) {
       contacts = [for (final x in jsonDecode(c) as List) Contact.fromJson(x)];
       contactsLoaded = true;
+    }
+    return true;
+  }
+
+  Future<void> _refreshInBackground() async {
+    try {
+      await _loadUser();
+      notifyListeners();
+    } on ApiException catch (e) {
+      if (e.status == 401) {
+        // Signed out elsewhere (or the account is gone).
+        await api.clearTokens();
+        status = SessionStatus.signedOut;
+        notifyListeners();
+      }
+      // Offline / server waking up: keep the saved data.
     }
   }
 
@@ -137,6 +165,14 @@ class Session extends ChangeNotifier {
       'country': ?country,
       'district': (district?.isEmpty ?? true) ? null : district,
     }) as Map<String, dynamic>;
+    user = User.fromJson(me);
+    (await SharedPreferences.getInstance()).setString('cache_user', jsonEncode(me));
+    notifyListeners();
+  }
+
+  /// Her blood group, and whether she wants to hear when someone needs it.
+  Future<void> updateBlood({String? group, required bool donor}) async {
+    final me = await api.patch('/me', {'blood_group': group, 'blood_donor': donor}) as Map<String, dynamic>;
     user = User.fromJson(me);
     (await SharedPreferences.getInstance()).setString('cache_user', jsonEncode(me));
     notifyListeners();

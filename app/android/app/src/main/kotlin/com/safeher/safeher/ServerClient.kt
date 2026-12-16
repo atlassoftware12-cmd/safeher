@@ -56,6 +56,9 @@ object ServerClient {
         }
     }
 
+    /** Blocking GET, for callers already on a background thread. */
+    fun get(store: GuardStore, path: String): Result = call(store, "GET", path, readTimeoutMs = 60_000)
+
     fun async(store: GuardStore, method: String, path: String, json: JSONObject? = null,
               file: File? = null, contentType: String? = null, done: (Result) -> Unit) {
         io.execute {

@@ -268,3 +268,97 @@ def test_sos_key_for_background_service(client):
     assert client.delete("/me/sos-key", headers=svc).status_code == 204
     assert client.post(f"/alerts/{aid}/locations", headers=svc,
                        json={"points": [{"lat": 1, "lng": 1}]}).status_code == 401
+
+
+# --- blood ------------------------------------------------------------------
+def test_blood_request_privacy_offer_and_accept(client):
+    asha = auth(register(client, phone="9841000001", name="Asha Rai"))
+    bina = auth(register(client, phone="9841000002", name="Bina Gurung"))
+    chet = auth(register(client, phone="9841000003", name="Chetana KC"))
+    client.patch("/me", headers=bina, json={"blood_group": "O-", "blood_donor": True})
+    client.patch("/me", headers=chet, json={"blood_group": "A+", "blood_donor": True})
+
+    r = client.post("/blood/requests", headers=asha, json={
+        "blood_group": "B+", "units": 2, "hospital": "Koshi Hospital", "district": "Morang",
+        "lat": 26.45678, "lng": 87.27891, "urgency": "critical", "note": "Surgery tonight"})
+    assert r.status_code == 201
+    rid = r.json()["id"]
+    assert r.json()["mine"] is True
+
+    # Everyone sees it, without who asked, and the location rounded to ~1 km.
+    feed = client.get("/blood/requests", headers=bina).json()
+    assert len(feed) == 1
+    item = feed[0]
+    assert (item["blood_group"], item["urgency"], item["can_donate"], item["mine"]) == ("B+", "critical", True, False)
+    assert (item["lat"], item["lng"]) == (26.46, 87.28)
+    text = str(feed)
+    assert "Asha" not in text and "9841000001" not in text and item["contact_phone"] is None
+
+    # A+ can't give to B+; O- can.
+    assert client.get("/blood/requests", headers=chet).json()[0]["can_donate"] is False
+    assert client.post(f"/blood/requests/{rid}/offer", headers=chet).status_code == 409
+    assert client.post(f"/blood/requests/{rid}/offer", headers=asha).status_code == 409  # own request
+    r = client.post(f"/blood/requests/{rid}/offer", headers=bina)
+    assert r.status_code == 200 and r.json()["my_offer"] == "pending" and r.json()["contact_phone"] is None
+
+    # Asha sees the offer: blood group only, no name or phone yet.
+    mine = client.get("/blood/requests/mine", headers=asha).json()[0]
+    offer = mine["offer_list"][0]
+    assert offer["donor_group"] == "O-" and offer["donor_name"] is None and offer["donor_phone"] is None
+
+    # Accepting shares both contacts, only between the two of them.
+    r = client.post(f"/blood/offers/{offer['id']}/accept", headers=asha).json()
+    assert r["offer_list"][0]["donor_phone"] == "+9779841000002"
+    assert r["offer_list"][0]["donor_name"] == "Bina Gurung"
+    got = client.get("/blood/offers/mine", headers=bina).json()[0]
+    assert (got["contact_name"], got["contact_phone"], got["my_offer"]) == ("Asha", "+9779841000001", "accepted")
+    assert client.get("/blood/requests", headers=chet).json()[0]["contact_phone"] is None
+    assert client.post(f"/blood/offers/{offer['id']}/accept", headers=chet).status_code == 404
+
+    # Closing takes it off the feed.
+    assert client.post(f"/blood/requests/{rid}/close", headers=asha, json={"status": "fulfilled"}).json()["status"] == "fulfilled"
+    assert client.get("/blood/requests", headers=bina).json() == []
+
+
+def test_blood_inbox_for_notifications(client):
+    asha = auth(register(client, phone="9841000001", name="Asha"))
+    bina_t = register(client, phone="9841000002", name="Bina")
+    bina = auth(bina_t)
+    client.patch("/me", headers=bina, json={"blood_group": "O+", "blood_donor": True})
+    key = client.post("/me/sos-key", headers=bina).json()["key"]
+    since = "2020-01-01T00:00:00Z"
+
+    client.post("/blood/requests", headers=asha, json={"blood_group": "A+", "hospital": "Bir Hospital"})
+    client.post("/blood/requests", headers=asha, json={"blood_group": "O-", "hospital": "Bir Hospital"})
+    # The background check uses the SOS key; O+ can give to A+ but not to O-.
+    box = client.get("/blood/inbox", params={"since": since}, headers={"X-SOS-Key": key}).json()
+    assert [r["blood_group"] for r in box["requests"]] == ["A+"]
+    rid = box["requests"][0]["id"]
+
+    # Not a donor: no request alerts.
+    client.patch("/me", headers=bina, json={"blood_donor": False})
+    assert client.get("/blood/inbox", params={"since": since}, headers=bina).json()["requests"] == []
+
+    client.post(f"/blood/requests/{rid}/offer", headers=bina)
+    box = client.get("/blood/inbox", params={"since": since}, headers=asha).json()
+    assert len(box["offers"]) == 1 and box["offers"][0]["donor_phone"] is None
+    assert box["offers"][0]["request_group"] == "A+"
+    client.post(f"/blood/offers/{box['offers'][0]['id']}/accept", headers=asha)
+    box = client.get("/blood/inbox", params={"since": since}, headers={"X-SOS-Key": key}).json()
+    assert box["accepted"][0]["contact_phone"] == "+9779841000001"
+
+
+def test_blood_request_limits(client):
+    asha = auth(register(client))
+    from datetime import date as _d
+    far = (_d.today() + timedelta(days=90)).isoformat()
+    soon = (_d.today() + timedelta(days=25)).isoformat()
+    assert client.post("/blood/requests", headers=asha, json={"blood_group": "B+", "hospital": "X Hospital",
+                                                               "needed_by": far}).status_code == 422
+    assert client.post("/blood/requests", headers=asha, json={"blood_group": "Q+", "hospital": "X"}).status_code == 422
+    r = client.post("/blood/requests", headers=asha, json={"blood_group": "B+", "hospital": "Thalassemia ward",
+                                                           "needed_by": soon, "note": "Monthly transfusion"})
+    assert r.status_code == 201 and r.json()["needed_by"] == soon
+    for _ in range(2):
+        client.post("/blood/requests", headers=asha, json={"blood_group": "B+", "hospital": "X Hospital"})
+    assert client.post("/blood/requests", headers=asha, json={"blood_group": "B+", "hospital": "X Hospital"}).status_code == 409
