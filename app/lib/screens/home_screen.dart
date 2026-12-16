@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../config.dart';
 import '../state/prefs.dart';
 import '../state/session.dart';
 import '../state/sos_controller.dart';
@@ -10,6 +9,7 @@ import '../widgets/common.dart';
 import '../widgets/sos_button.dart';
 import 'checkin_screen.dart';
 import 'fake_call_screen.dart';
+import 'helplines_screen.dart';
 import 'profile_screen.dart';
 import 'share_screen.dart';
 import 'siren_screen.dart';
@@ -110,9 +110,9 @@ class HomeScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: _Action(
-              icon: Icons.local_police_outlined, label: 'Call\n${Config.emergencyLabel} ${Config.emergencyNumber}',
+              icon: Icons.local_police_outlined, label: 'Call\n${session.police.label} ${session.police.number}',
               color: AppColors.sosDeep, tint: AppColors.sosTint,
-              onTap: () => sos.call(Config.emergencyNumber),
+              onTap: () => sos.call(session.police.number, name: session.police.label),
             )),
             const SizedBox(width: 12),
             Expanded(child: _Action(
@@ -137,6 +137,11 @@ class HomeScreen extends StatelessWidget {
             Expanded(child: _Action(
               icon: Icons.lightbulb_outline, label: 'Safety\ntips', color: AppColors.warn, tint: AppColors.warnTint,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TipsScreen())),
+            )),
+            const SizedBox(width: 12),
+            Expanded(child: _Action(
+              icon: Icons.support_agent, label: 'Helplines\n& nearby', color: AppColors.safe, tint: AppColors.safeTint,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelplinesScreen())),
             )),
           ]),
         ]),
@@ -190,6 +195,7 @@ class _CallSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final contacts = context.read<Session>().contacts;
+    final police = context.read<Session>().police;
     final sos = context.read<SosController>();
     return SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -204,11 +210,11 @@ class _CallSheet extends StatelessWidget {
             decoration: BoxDecoration(color: AppColors.sosTint, borderRadius: BorderRadius.circular(14)),
             child: const Icon(Icons.local_police_outlined, color: AppColors.sosDeep),
           ),
-          title: Text('${Config.emergencyLabel} (${Config.emergencyNumber})', style: const TextStyle(fontWeight: FontWeight.w600)),
+          title: Text('${police.label} (${police.number})', style: const TextStyle(fontWeight: FontWeight.w600)),
           trailing: const Icon(Icons.call, color: AppColors.sos),
           onTap: () {
             Navigator.pop(context);
-            sos.call(Config.emergencyNumber, name: Config.emergencyLabel);
+            sos.call(police.number, name: police.label);
           },
         ),
         for (final c in contacts)

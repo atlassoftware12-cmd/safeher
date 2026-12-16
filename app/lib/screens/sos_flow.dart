@@ -138,6 +138,7 @@ class _NoContactsSheet extends StatelessWidget {
   const _NoContactsSheet();
   @override
   Widget build(BuildContext context) {
+    final police = context.read<Session>().police;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
@@ -151,10 +152,10 @@ class _NoContactsSheet extends StatelessWidget {
             style: FilledButton.styleFrom(backgroundColor: AppColors.sos),
             onPressed: () {
               Navigator.pop(context);
-              context.read<SosController>().call(Config.emergencyNumber);
+              context.read<SosController>().call(police.number, name: police.label);
             },
             icon: const Icon(Icons.local_police_outlined),
-            label: Text('Call ${Config.emergencyLabel} (${Config.emergencyNumber})'),
+            label: Text('Call ${police.label} (${police.number})'),
           ),
         ]),
       ),

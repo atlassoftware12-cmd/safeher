@@ -22,6 +22,8 @@ class GuardStore(ctx: Context) {
     val autoSiren get() = p.getBoolean("auto_siren", false)
     val callPhone: String? get() = p.getString("call_phone", null)
     val userName get() = p.getString("user_name", null) ?: "A SafeHer user"
+    /** "Morang district, Nepal": said in the SOS when GPS has no fix. */
+    val homeArea get() = p.getString("home_area", null)?.takeIf { it.isNotBlank() }
     val signedIn get() = p.getBoolean("signed_in", false)
     /** An SOS started inside the app is running: the service must not start another. */
     val appSosActive get() = p.getBoolean("app_sos_active", false)
@@ -49,6 +51,7 @@ class GuardStore(ctx: Context) {
         (cfg["signedIn"] as? Boolean)?.let { e.putBoolean("signed_in", it) }
         if (cfg.containsKey("callPhone")) e.putString("call_phone", cfg["callPhone"] as? String)
         (cfg["userName"] as? String)?.let { e.putString("user_name", it) }
+        (cfg["homeArea"] as? String)?.let { e.putString("home_area", it) }
         (cfg["apiBase"] as? String)?.let { e.putString("api_base", it) }
         (cfg["autoSiren"] as? Boolean)?.let { e.putBoolean("auto_siren", it) }
         @Suppress("UNCHECKED_CAST")

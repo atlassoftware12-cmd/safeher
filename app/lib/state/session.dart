@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../data/places.dart';
 import '../services/native.dart';
 import '../services/push.dart';
 
@@ -58,10 +59,13 @@ class Session extends ChangeNotifier {
     await _afterAuth();
   }
 
-  Future<void> register(String name, String phone, String password, String? email) async {
+  Future<void> register(String name, String phone, String password, String? email,
+      {String country = 'NP', String? district}) async {
     await api.saveTokens(await api.postPublic('/auth/register', {
       'full_name': name, 'phone': phone, 'password': password,
       if (email != null && email.isNotEmpty) 'email': email,
+      'country': country,
+      if (district != null && district.isNotEmpty) 'district': district,
     }));
     await _afterAuth();
   }
@@ -126,10 +130,23 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> updateProfile({required String fullName, String? email}) async {
-    user = User.fromJson(await api.patch('/me', {'full_name': fullName, 'email': (email?.isEmpty ?? true) ? null : email}));
+  Future<void> updateProfile({required String fullName, String? email, String? country, String? district}) async {
+    final me = await api.patch('/me', {
+      'full_name': fullName,
+      'email': (email?.isEmpty ?? true) ? null : email,
+      'country': ?country,
+      'district': (district?.isEmpty ?? true) ? null : district,
+    }) as Map<String, dynamic>;
+    user = User.fromJson(me);
+    (await SharedPreferences.getInstance()).setString('cache_user', jsonEncode(me));
     notifyListeners();
   }
+
+  /// The user's country (Nepal until they say otherwise).
+  Country get country => countryByCode(user?.country);
+
+  /// Police number for the user's country: Nepal Police 100, 112 where unknown.
+  ({String label, String number}) get police => policeFor(user?.country);
 
   Future<void> loadContacts() async {
     final list = await api.get('/contacts') as List;

@@ -34,6 +34,8 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(100))
     phone: Mapped[str] = mapped_column(String(20), unique=True)  # E.164
     email: Mapped[str | None] = mapped_column(String(254), unique=True)
+    country: Mapped[str] = mapped_column(String(2), default="NP", server_default="NP")  # ISO 3166
+    district: Mapped[str | None] = mapped_column(String(60))
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = _ts()
 

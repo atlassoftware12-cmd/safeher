@@ -3,12 +3,19 @@ DateTime? _dt(Object? v) => v == null ? null : DateTime.parse(v as String).toLoc
 class User {
   final String id, fullName, phone;
   final String? email;
-  User({required this.id, required this.fullName, required this.phone, this.email});
+
+  /// ISO 3166 code ("NP"); sets the default phone code and emergency numbers.
+  final String country;
+
+  /// Home district (one of Nepal's 77) or state / region elsewhere.
+  final String? district;
+  User({required this.id, required this.fullName, required this.phone, this.email, this.country = 'NP', this.district});
 
   String get firstName => fullName.split(' ').first;
 
   factory User.fromJson(Map<String, dynamic> j) =>
-      User(id: j['id'], fullName: j['full_name'], phone: j['phone'], email: j['email']);
+      User(id: j['id'], fullName: j['full_name'], phone: j['phone'], email: j['email'],
+          country: j['country'] ?? 'NP', district: j['district']);
 }
 
 class Contact {

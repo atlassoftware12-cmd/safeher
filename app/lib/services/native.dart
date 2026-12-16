@@ -32,6 +32,7 @@ class Native {
     required bool autoCall,
     required String? callPhone,
     required String userName,
+    String? homeArea,
     required bool recordAudio,
     required bool autoSiren,
     required String apiBase,
@@ -40,7 +41,7 @@ class Native {
       _ch.invokeMethod('syncGuard', {
         'signedIn': true, 'shake': shake, 'power': power, 'autoCall': autoCall, 'recordAudio': recordAudio,
         'autoSiren': autoSiren, 'apiBase': apiBase,
-        'callPhone': callPhone, 'userName': userName, 'contacts': contacts,
+        'callPhone': callPhone, 'userName': userName, 'homeArea': homeArea ?? '', 'contacts': contacts,
       });
 
   static Future<void> setAppSosActive(bool v) => _ch.invokeMethod('setAppSosActive', v);

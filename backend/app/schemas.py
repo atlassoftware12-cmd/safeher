@@ -2,11 +2,14 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 
 from app.phone import normalize_phone
+from app.places import check_district, normalize_country
 
 Phone = Annotated[str, AfterValidator(normalize_phone)]
+CountryCode = Annotated[str, AfterValidator(normalize_country)]
+DistrictText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Lat = Annotated[float, Field(ge=-90, le=90)]
 Lng = Annotated[float, Field(ge=-180, le=180)]
@@ -22,6 +25,13 @@ class RegisterIn(BaseModel):
     phone: Phone
     email: EmailStr | None = None
     password: Annotated[str, Field(min_length=8, max_length=128)]
+    country: CountryCode = "NP"
+    district: DistrictText | None = None
+
+    @model_validator(mode="after")
+    def _district(self):
+        self.district = check_district(self.country, self.district)
+        return self
 
 
 class LoginIn(BaseModel):
@@ -44,12 +54,16 @@ class UserOut(ORM):
     full_name: str
     phone: str
     email: str | None
+    country: str
+    district: str | None
     created_at: datetime
 
 
 class UserUpdate(BaseModel):
     full_name: Name | None = None
     email: EmailStr | None = None
+    country: CountryCode | None = None
+    district: DistrictText | None = None
 
 
 class DeviceTokenIn(BaseModel):

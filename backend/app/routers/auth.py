@@ -41,6 +41,8 @@ def register(body: RegisterIn, db: DB):
         full_name=body.full_name,
         phone=body.phone,
         email=body.email.lower() if body.email else None,
+        country=body.country,
+        district=body.district,
         password_hash=hash_password(body.password),
     )
     db.add(user)

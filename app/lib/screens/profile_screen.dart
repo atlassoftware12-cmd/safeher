@@ -3,6 +3,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import '../config.dart';
+import '../data/places.dart';
 import '../services/native.dart';
 import '../services/push.dart';
 import '../state/prefs.dart';
@@ -10,6 +11,7 @@ import '../state/session.dart';
 import '../state/sos_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/place_fields.dart';
 import 'permissions_screen.dart';
 import 'recordings_screen.dart';
 
@@ -77,8 +79,12 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
               contentPadding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
               leading: Avatar(user.fullName.trim()[0].toUpperCase(), color: AppColors.ink, fg: Colors.white),
               title: Text(user.fullName, style: Theme.of(context).textTheme.titleMedium),
-              subtitle: Text([user.phone, if (user.email != null) user.email!].join('\n')),
-              isThreeLine: user.email != null,
+              subtitle: Text([
+                user.phone,
+                if (user.email != null) user.email!,
+                '${countryByCode(user.country).flag} ${[if (user.district != null) user.district!, countryByCode(user.country).name].join(', ')}',
+              ].join('\n')),
+              isThreeLine: true,
               trailing: IconButton(
                 tooltip: 'Edit profile',
                 icon: const Icon(Icons.edit_outlined),
@@ -254,6 +260,10 @@ class _EditProfileState extends State<_EditProfile> {
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: context.read<Session>().user?.fullName);
   late final _email = TextEditingController(text: context.read<Session>().user?.email);
+  late Country _country = countryByCode(context.read<Session>().user?.country);
+  late District? _district = districtByName(context.read<Session>().user?.district);
+  late final _region = TextEditingController(
+      text: context.read<Session>().user?.country == 'NP' ? '' : context.read<Session>().user?.district);
   bool _busy = false;
   String? _error;
 
@@ -261,6 +271,7 @@ class _EditProfileState extends State<_EditProfile> {
   void dispose() {
     _name.dispose();
     _email.dispose();
+    _region.dispose();
     super.dispose();
   }
 
@@ -271,7 +282,12 @@ class _EditProfileState extends State<_EditProfile> {
       _error = null;
     });
     try {
-      await context.read<Session>().updateProfile(fullName: _name.text.trim(), email: _email.text.trim());
+      await context.read<Session>().updateProfile(
+        fullName: _name.text.trim(),
+        email: _email.text.trim(),
+        country: _country.code,
+        district: _country.code == 'NP' ? _district?.name : _region.text.trim(),
+      );
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -285,7 +301,7 @@ class _EditProfileState extends State<_EditProfile> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
           child: Form(
             key: _form,
@@ -304,6 +320,21 @@ class _EditProfileState extends State<_EditProfile> {
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(labelText: 'Email (optional)'),
               ),
+              const SizedBox(height: 14),
+              CountryField(initial: _country, onChanged: (c) => setState(() => _country = c ?? _country)),
+              const SizedBox(height: 14),
+              if (_country.code == 'NP')
+                DistrictField(key: const ValueKey('np-district'), initial: _district, onChanged: (d) => _district = d)
+              else
+                TextFormField(
+                  key: ValueKey('region-${_country.code}'),
+                  controller: _region,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'State / province (optional)'),
+                ),
+              const SizedBox(height: 6),
+              const Text('Sets the emergency numbers and the phone code SafeHer uses.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 13)),
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 Notice(icon: Icons.error_outline, text: _error!, tone: Tone.danger),

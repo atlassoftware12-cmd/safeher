@@ -17,6 +17,31 @@ def test_register_login_and_phone_normalised(client):
     assert me["phone"] == "+9779841000001"
 
 
+def test_country_and_district(client):
+    me = auth(register(client))
+    u = client.get("/me", headers=me).json()
+    assert u["country"] == "NP" and u["district"] is None
+
+    r = client.patch("/me", headers=me, json={"district": "morang"})
+    assert r.status_code == 200 and r.json()["district"] == "Morang"  # canonical spelling
+    assert client.patch("/me", headers=me, json={"district": "Atlantis"}).status_code == 422
+    assert client.patch("/me", headers=me, json={"country": "XX"}).status_code == 422
+
+    # moving country drops a Nepal district; elsewhere district is free text
+    r = client.patch("/me", headers=me, json={"country": "nl"}).json()
+    assert r["country"] == "NL" and r["district"] is None
+    r = client.patch("/me", headers=me, json={"district": "North Holland"}).json()
+    assert r["district"] == "North Holland"
+
+    r = client.post("/auth/register", json={"full_name": "Asha", "phone": "+31612345678", "password": "whatever123",
+                                            "country": "NL", "district": "Utrecht"})
+    assert r.status_code == 201
+    u = client.get("/me", headers=auth(r.json())).json()
+    assert (u["country"], u["district"], u["phone"]) == ("NL", "Utrecht", "+31612345678")
+    assert client.post("/auth/register", json={"full_name": "B", "phone": "9841000009", "password": "whatever123",
+                                               "district": "Nowhere"}).status_code == 422
+
+
 def test_duplicate_and_bad_credentials(client):
     register(client)
     assert client.post("/auth/register", json={

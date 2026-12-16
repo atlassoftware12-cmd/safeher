@@ -588,6 +588,7 @@ class GuardService : Service(), SensorEventListener {
         if (link != null) b.append("\nLive location: ").append(link)
         if (loc != null) b.append("\nLast seen: ").append(Emergency.mapsLink(loc.latitude, loc.longitude))
         else if (link == null) b.append("\nMy location is not available yet. Please call me.")
+        if (loc == null) store.homeArea?.let { b.append("\nI live in ").append(it).append('.') }
         Emergency.battery(this)?.let { b.append("\nPhone battery: $it%") }
         return b.toString()
     }

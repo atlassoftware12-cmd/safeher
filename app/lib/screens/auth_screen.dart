@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../data/places.dart';
 import '../state/session.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/place_fields.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -17,6 +19,11 @@ class _AuthScreenState extends State<AuthScreen> {
   final _phone = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _region = TextEditingController(); // state / region outside Nepal
+  Country _country = nepal; // where she lives
+  Country _dial = nepal; // her phone number's code (follows the country unless changed)
+  bool _dialChosen = false;
+  District? _district;
   bool _register = false;
   bool _busy = false;
   bool _showPassword = false;
@@ -24,7 +31,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _phone, _email, _password]) {
+    for (final c in [_name, _phone, _email, _password, _region]) {
       c.dispose();
     }
     super.dispose();
@@ -36,10 +43,13 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() => _busy = true);
     final s = context.read<Session>();
     try {
+      final phone = withDialCode(_phone.text, _dial);
       if (_register) {
-        await s.register(_name.text.trim(), _phone.text.trim(), _password.text, _email.text.trim());
+        await s.register(_name.text.trim(), phone, _password.text, _email.text.trim(),
+            country: _country.code,
+            district: _country.code == 'NP' ? _district?.name : _region.text.trim());
       } else {
-        await s.login(_phone.text.trim(), _password.text);
+        await s.login(phone, _password.text);
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -83,13 +93,36 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 14),
                   ],
-                  TextFormField(
+                  if (_register) ...[
+                    CountryField(
+                      initial: _country,
+                      onChanged: (c) => setState(() {
+                        if (c == null) return;
+                        _country = c;
+                        if (!_dialChosen) _dial = c;
+                      }),
+                    ),
+                    const SizedBox(height: 14),
+                    if (_country.code == 'NP')
+                      DistrictField(key: const ValueKey('np-district'), initial: _district, onChanged: (d) => _district = d)
+                    else
+                      TextFormField(
+                        key: ValueKey('region-${_country.code}'),
+                        controller: _region,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(labelText: 'State / province (optional)'),
+                      ),
+                    const SizedBox(height: 14),
+                  ],
+                  PhoneField(
                     controller: _phone,
-                    keyboardType: TextInputType.phone,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.telephoneNumber],
-                    decoration: const InputDecoration(labelText: 'Phone number', hintText: '98XXXXXXXX'),
-                    validator: (v) => (v == null || v.replaceAll(RegExp(r'\D'), '').length < 7) ? 'Enter your phone number' : null,
+                    missingMessage: 'Enter your phone number',
+                    country: _dial,
+                    onCountry: (c) => setState(() {
+                      _dial = c;
+                      _dialChosen = true;
+                    }),
                   ),
                   if (_register) ...[
                     const SizedBox(height: 14),

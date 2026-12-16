@@ -46,7 +46,12 @@ soscode/
 - **Police siren + "Help! Help!"**: a wailing police-style siren alternating with a loud spoken "Help! Help! Call the police!", at full alarm volume even on silent, with a flashing red/blue screen. From the home screen, the SOS screen, or the SOS notification; optionally automatic with every SOS.
 - **Fake incoming call** with the phone's real ringtone, as an excuse to leave.
 - **WhatsApp**: one tap to send the SOS message and live link.
-- Call police (100) or any contact directly, alert history, safety tips.
+- **Country and district with type-ahead**: sign-up and *Edit profile* suggest as you type: "m" lists Mahottari, Makwanpur, Manang, Morang…; "n" lists Nepal, Netherlands, New Zealand…. All 242 countries (from libphonenumber, the same list the server checks numbers against), searchable by name, code (NP) or dialling code (977). Nepal's 77 districts by province, also found by city or old name ("Biratnagar" → Morang, "Kavre" → Kavrepalanchok). Outside Nepal the district is a free-text state / province. The server checks the country and, in Nepal, the district.
+- **Phone numbers for any country**: phone fields have a 🇳🇵 +977 code button with country search, so contacts abroad work; numbers are stored in international format.
+- **Emergency numbers follow the country**: the police buttons call Nepal Police 100 in Nepal, 999 in the UK, 911 in the US and so on, and 112 (the GSM emergency number) where SafeHer has no specific number.
+- **Helplines & nearby**: searchable helplines with one tap to call (Nepal: Police 100, Women helpline 1145, Ambulance 102, Fire 101, Child helpline 1098, Tourist police 1144, Traffic 103; India's set too), and map searches for the nearest police station, hospital and pharmacy.
+- **Home district in the SOS when GPS fails**: if there is no location fix, the SMS says "I live in Morang district, Nepal" so contacts know where to start.
+- Call police or any contact directly, alert history, safety tips.
 
 ## Run the backend
 

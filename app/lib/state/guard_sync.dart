@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../config.dart';
+import '../data/places.dart';
 import '../services/native.dart';
 import 'prefs.dart';
 import 'session.dart';
@@ -29,13 +30,13 @@ class GuardSync {
     final contacts = [for (final c in session.contacts) {'name': c.name, 'phone': c.phone}];
     final callPhone = sos.autoCallContact?.phone;
     final key = [prefs.shakeEnabled, prefs.powerEnabled, prefs.autoCall, prefs.recordAudio, prefs.autoSiren,
-      Config.apiBaseUrl, callPhone, user.fullName, contacts].toString();
+      Config.apiBaseUrl, callPhone, user.fullName, homeArea(user), contacts].toString();
     if (key == _last) return;
     _last = key;
     Native.syncGuard(
       shake: prefs.shakeEnabled, power: prefs.powerEnabled, autoCall: prefs.autoCall, recordAudio: prefs.recordAudio,
       autoSiren: prefs.autoSiren, apiBase: Config.apiBaseUrl,
-      callPhone: callPhone, userName: user.fullName, contacts: contacts,
+      callPhone: callPhone, userName: user.fullName, homeArea: homeArea(user), contacts: contacts,
     ).catchError((Object e) => debugPrint('guard sync failed: $e'));
   }
 

@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../data/places.dart';
 import '../services/location.dart';
 import '../services/native.dart';
 import 'prefs.dart';
@@ -320,6 +321,9 @@ class SosController extends ChangeNotifier {
     } else if (link == null) {
       b.write('\nMy location is not available yet. Please call me.');
     }
+    // Without a GPS fix, the home area at least tells contacts where to start.
+    final home = homeArea(session.user);
+    if (pos == null && home != null) b.write('\nI live in $home.');
     if (_battery != null) b.write('\nPhone battery: $_battery%');
     return b.toString();
   }

@@ -4,11 +4,13 @@ import 'package:provider/provider.dart';
 
 import '../api/models.dart';
 import '../config.dart';
+import '../data/places.dart';
 import '../services/location.dart';
 import '../state/session.dart';
 import '../state/sos_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/place_fields.dart';
 
 class ContactsScreen extends StatelessWidget {
   const ContactsScreen({super.key});
@@ -130,7 +132,12 @@ class ContactForm extends StatefulWidget {
 class _ContactFormState extends State<ContactForm> {
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.contact?.name);
-  late final _phone = TextEditingController(text: widget.contact?.phone);
+  // A saved number (+9779841…) is split into its country code and the rest.
+  late final (Country, String) _split = widget.contact == null
+      ? (context.read<Session>().country, '')
+      : splitPhone(widget.contact!.phone, context.read<Session>().country);
+  late Country _dial = _split.$1;
+  late final _phone = TextEditingController(text: _split.$2);
   late final _relation = TextEditingController(text: widget.contact?.relation);
   bool _busy = false;
   String? _error;
@@ -153,7 +160,7 @@ class _ContactFormState extends State<ContactForm> {
     });
     try {
       await context.read<Session>().saveContact(
-            id: widget.contact?.id, name: _name.text.trim(), phone: _phone.text.trim(), relation: _relation.text.trim());
+            id: widget.contact?.id, name: _name.text.trim(), phone: withDialCode(_phone.text, _dial), relation: _relation.text.trim());
       if (mounted) Navigator.pop(context);
       // Ask now, while calm, so permission dialogs never appear in an emergency.
       if (!await Permission.sms.isGranted) await Permission.sms.request();
@@ -217,13 +224,7 @@ class _ContactFormState extends State<ContactForm> {
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
               ),
               const SizedBox(height: 14),
-              TextFormField(
-                controller: _phone,
-                keyboardType: TextInputType.phone,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: 'Phone number', hintText: '98XXXXXXXX or +country code'),
-                validator: (v) => (v == null || v.replaceAll(RegExp(r'\D'), '').length < 7) ? 'Enter a phone number' : null,
-              ),
+              PhoneField(controller: _phone, country: _dial, onCountry: (c) => setState(() => _dial = c)),
               const SizedBox(height: 14),
               TextFormField(
                 controller: _relation,

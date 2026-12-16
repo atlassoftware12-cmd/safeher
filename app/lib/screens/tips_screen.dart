@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
-import '../config.dart';
+import '../state/session.dart';
 import '../theme.dart';
 
 class TipsScreen extends StatelessWidget {
@@ -11,7 +12,7 @@ class TipsScreen extends StatelessWidget {
       'Tell someone where you are going and when you expect to be back. Use "Share live location" for the trip.',
       'Keep your phone charged and carry a small power bank on long days.',
       'Save your trusted contacts in SafeHer and check they know they are on your list.',
-      'Know the emergency numbers: ${Config.emergencyLabel} ${Config.emergencyNumber}.',
+      'Know the emergency numbers: {police}. All helplines are under Home → Helplines.',
     ]),
     ('On the street', Icons.directions_walk, [
       'Walk confidently on well-lit, busy roads. Avoid shortcuts through empty areas at night.',
@@ -28,7 +29,7 @@ class TipsScreen extends StatelessWidget {
     ('If something happens', Icons.emergency_outlined, [
       'Tap SOS. Your contacts get your location by SMS even without mobile data.',
       'Move towards people and light. Shout clearly: "Call the police!" so others act.',
-      'Call ${Config.emergencyLabel} on ${Config.emergencyNumber} as soon as it is safe to talk.',
+      'Call {police} as soon as it is safe to talk.',
       'Afterwards, write down what happened, times, and descriptions while you remember them.',
     ]),
     ('Online safety', Icons.lock_outline, [
@@ -40,6 +41,8 @@ class TipsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.read<Session>().police;
+    final police = '${p.label} ${p.number}';
     return Scaffold(
       appBar: AppBar(title: const Text('Safety tips')),
       body: ListView.separated(
@@ -72,7 +75,7 @@ class TipsScreen extends StatelessWidget {
                           child: SizedBox(width: 6, height: 6, child: DecoratedBox(
                               decoration: BoxDecoration(color: AppColors.sos, shape: BoxShape.circle))),
                         ),
-                        Expanded(child: Text(t, style: Theme.of(context).textTheme.bodyLarge)),
+                        Expanded(child: Text(t.replaceAll('{police}', police), style: Theme.of(context).textTheme.bodyLarge)),
                       ]),
                     ),
                 ],

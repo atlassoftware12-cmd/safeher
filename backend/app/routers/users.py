@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from app.deps import DB, CurrentUser
 from app.models import DeviceToken, SosKey
 from app.security import new_opaque_token, sha256
+from app.places import check_district
 from app.schemas import DeviceTokenIn, UserOut, UserUpdate
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -24,6 +25,17 @@ def update_me(body: UserUpdate, user: CurrentUser, db: DB):
         user.full_name = body.full_name
     if "email" in body.model_fields_set:
         user.email = body.email.lower() if body.email else None
+    if body.country is not None or "district" in body.model_fields_set:
+        country = body.country or user.country
+        if "district" in body.model_fields_set:
+            district = body.district
+        else:
+            district = user.district if country == user.country else None  # moved: old district no longer applies
+        try:
+            user.district = check_district(country, district)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
+        user.country = country
     try:
         db.commit()
     except IntegrityError:

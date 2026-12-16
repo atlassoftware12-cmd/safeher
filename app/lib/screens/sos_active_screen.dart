@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../config.dart';
 import '../state/session.dart';
 import '../state/sos_controller.dart';
 import '../theme.dart';
@@ -44,6 +43,7 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
   Widget build(BuildContext context) {
     final sos = context.watch<SosController>();
     final contacts = context.read<Session>().contacts;
+    final police = context.read<Session>().police;
     if (!sos.sosActive) {
       return Scaffold(body: Center(child: TextButton(onPressed: () => Navigator.pop(context), child: const Text('SOS ended. Go back'))));
     }
@@ -169,9 +169,9 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
               const SizedBox(height: 12),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: AppColors.sosDeep),
-                onPressed: () => sos.call(Config.emergencyNumber, name: Config.emergencyLabel),
+                onPressed: () => sos.call(police.number, name: police.label),
                 icon: const Icon(Icons.local_police_outlined),
-                label: Text('Call ${Config.emergencyLabel} · ${Config.emergencyNumber}'),
+                label: Text('Call ${police.label} · ${police.number}'),
               ),
               const SizedBox(height: 28),
               SizedBox(

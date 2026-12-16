@@ -38,10 +38,6 @@ class Config {
     }
   }
 
-  /// Nepal Police. Change for other countries.
-  static const emergencyNumber = String.fromEnvironment('EMERGENCY_NUMBER', defaultValue: '100');
-  static const emergencyLabel = String.fromEnvironment('EMERGENCY_LABEL', defaultValue: 'Police');
-
   /// Seconds to cancel an accidental SOS before anything is sent.
   static const sosCountdown = 5;
   static const maxContacts = 5;
