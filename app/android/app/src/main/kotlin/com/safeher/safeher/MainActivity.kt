@@ -1,14 +1,8 @@
 package com.safeher.safeher
 
-import android.Manifest
-import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
@@ -16,95 +10,122 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.telephony.SmsManager
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : FlutterActivity() {
-    private val requestIds = AtomicInteger(1)
+
+    companion object {
+        const val EXTRA_NATIVE_SOS = "native_sos"
+        private var channel: MethodChannel? = null
+        @Volatile private var onScreen = false
+
+        /** Hands a shake / power trigger to the app if it is on screen. Returns false if it isn't. */
+        fun dispatchTrigger(kind: String): Boolean {
+            val ch = channel ?: return false
+            if (!onScreen) return false
+            Handler(Looper.getMainLooper()).post { ch.invokeMethod("onTrigger", kind) }
+            return true
+        }
+
+        /** Tells a running app that the service sent an SOS, so it can start live tracking. */
+        fun dispatchNativeSos() {
+            val ch = channel ?: return
+            Handler(Looper.getMainLooper()).post { ch.invokeMethod("onNativeSos", null) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createAlertChannel()
+        showOverLockIfSos(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        showOverLockIfSos(intent)
+        if (intent.getBooleanExtra(EXTRA_NATIVE_SOS, false)) dispatchNativeSos()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        onScreen = true
+    }
+
+    override fun onPause() {
+        onScreen = false
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) channel = null
+        super.onDestroy()
+    }
+
+    /** Opened by an SOS: show over the lock screen so she doesn't have to unlock first. */
+    private fun showOverLockIfSos(i: Intent?) {
+        if (i?.getBooleanExtra(EXTRA_NATIVE_SOS, false) != true) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "safeher/native").setMethodCallHandler { call, result ->
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "safeher/native")
+        channel = ch
+        ch.setMethodCallHandler { call, result ->
             when (call.method) {
-                "canSendSms" -> result.success(
-                    packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING)
-                )
+                "canSendSms" -> result.success(SmsSender.canSend(this))
                 "sendSms" -> {
                     val phone = call.argument<String>("phone")
                     val message = call.argument<String>("message")
                     if (phone == null || message == null) result.error("args", "phone and message required", null)
-                    else sendSms(phone, message, result)
+                    else SmsSender.send(this, phone, message) { err ->
+                        if (err == null) result.success("sent") else result.error("send_failed", err, null)
+                    }
                 }
+                "placeCall" -> result.success(Emergency.placeCall(this, call.argument<String>("phone") ?: ""))
                 "mapsConfigured" -> result.success(mapsKeyConfigured())
+                "syncGuard" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    GuardStore(this).save(call.arguments as Map<String, Any?>)
+                    GuardService.sync(this, fromUi = true)
+                    result.success(null)
+                }
+                "setAppSosActive" -> {
+                    GuardStore(this).setAppSosActive(call.arguments as Boolean)
+                    result.success(null)
+                }
+                "takeNativeSos" -> result.success(GuardStore(this).pending?.toString())
+                "clearNativeSos" -> {
+                    GuardStore(this).pending = null
+                    GuardService.clearSosNotification(this)
+                    GuardService.sync(this, fromUi = true)
+                    result.success(null)
+                }
+                "signOut" -> {
+                    GuardStore(this).clear()
+                    GuardService.clearSosNotification(this)
+                    GuardService.sync(this, fromUi = true)
+                    result.success(null)
+                }
+                "guardRunning" -> result.success(GuardService.running)
+                "siren" -> {
+                    if (call.arguments as Boolean) Emergency.startSiren(this) else Emergency.stopSiren(this)
+                    result.success(Emergency.sirenOn)
+                }
+                "sirenOn" -> result.success(Emergency.sirenOn)
                 else -> result.notImplemented()
             }
         }
-    }
-
-    /** Sends from the user's SIM and reports the radio's real result ("sent" or an error). */
-    private fun sendSms(phone: String, message: String, result: MethodChannel.Result) {
-        if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            result.error("permission", "SMS permission not granted", null)
-            return
-        }
-        val sms: SmsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-            getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
-        val parts = sms.divideMessage(message)
-        val action = "$packageName.SMS_SENT_${requestIds.getAndIncrement()}"
-        var remaining = parts.size
-        var error: String? = null
-        var done = false
-        val handler = Handler(Looper.getMainLooper())
-
-        lateinit var receiver: BroadcastReceiver
-        fun finish(err: String?) {
-            if (done) return
-            done = true
-            try { unregisterReceiver(receiver) } catch (_: IllegalArgumentException) {}
-            if (err == null) result.success("sent") else result.error("send_failed", err, null)
-        }
-        receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (resultCode != Activity.RESULT_OK && error == null) error = describe(resultCode)
-                remaining -= 1
-                if (remaining <= 0) finish(error)
-            }
-        }
-        val filter = IntentFilter(action)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(receiver, filter)
-        }
-        val sentIntents = ArrayList<PendingIntent>()
-        for (i in parts.indices) {
-            val intent = Intent(action).setPackage(packageName)
-            sentIntents.add(PendingIntent.getBroadcast(this, requestIds.getAndIncrement(), intent, PendingIntent.FLAG_IMMUTABLE))
-        }
-        try {
-            sms.sendMultipartTextMessage(phone, null, parts, sentIntents, null)
-        } catch (e: Exception) {
-            finish(e.message ?: "Could not send SMS")
-            return
-        }
-        // No radio answer (e.g. airplane mode on some phones): don't leave the app waiting.
-        handler.postDelayed({ finish("No response from the network") }, 30_000)
-    }
-
-    private fun describe(code: Int): String = when (code) {
-        SmsManager.RESULT_ERROR_NO_SERVICE -> "No mobile network"
-        SmsManager.RESULT_ERROR_RADIO_OFF -> "Phone radio is off (airplane mode?)"
-        SmsManager.RESULT_ERROR_NULL_PDU -> "Message could not be encoded"
-        SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "Network rejected the SMS (check balance)"
-        else -> "SMS failed (code $code)"
     }
 
     private fun mapsKeyConfigured(): Boolean {

@@ -1,0 +1,111 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:safeher/api/api.dart';
+import 'package:safeher/api/models.dart';
+import 'package:safeher/state/prefs.dart';
+import 'package:safeher/state/session.dart';
+import 'package:safeher/state/sos_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// An SOS the Android service sent while the app was closed is picked up when the app
+/// opens: shown with its real SMS results, turned into a server alert, and contacts get
+/// the live link by SMS.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late List<MethodCall> native;
+  late Map<String, dynamic>? pending;
+
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    native = [];
+    pending = {
+      'startedAt': DateTime.now().subtract(const Duration(minutes: 2)).millisecondsSinceEpoch,
+      'trigger': 'power',
+      'lat': 27.7172, 'lng': 85.324, 'accuracy': 15.0,
+      'deliveries': [
+        {'name': 'Asha', 'phone': '+9779812345678', 'status': 'sent'},
+        {'name': 'Mina', 'phone': '+9779800000000', 'status': 'failed', 'detail': 'No mobile network'},
+      ],
+      'called': '+9779812345678',
+    };
+    messenger.setMockMethodCallHandler(const MethodChannel('safeher/native'), (call) async {
+      native.add(call);
+      return switch (call.method) {
+        'takeNativeSos' => pending == null ? null : jsonEncode(pending),
+        'clearNativeSos' => pending = null,
+        'canSendSms' => true,
+        'sendSms' => 'sent',
+        _ => null,
+      };
+    });
+    // Location services off: the SOS still goes ahead with the service's fix.
+    messenger.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/geolocator'),
+        (call) async => call.method == 'isLocationServiceEnabled' ? false : null);
+    messenger.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/permissions/methods'),
+        (call) async => switch (call.method) {
+              'requestPermissions' => {for (final p in call.arguments as List) p: 1},
+              _ => 1,
+            });
+  });
+
+  test('adopts a closed-app SOS and sends the live link', () async {
+    Map<String, dynamic>? created;
+    final reported = <Map<String, dynamic>>[];
+    final api = Api(client: MockClient((req) async {
+      if (req.url.path == '/alerts' && req.method == 'POST') {
+        created = jsonDecode(req.body);
+        return http.Response(jsonEncode({
+          'id': 'a1', 'kind': 'sos', 'trigger': 'power', 'status': 'active',
+          'share_url': 'https://x.test/t/tok', 'started_at': DateTime.now().toUtc().toIso8601String(),
+        }), 201);
+      }
+      if (req.url.path == '/alerts/a1/deliveries') {
+        reported.addAll((jsonDecode(req.body)['deliveries'] as List).cast());
+        return http.Response('[]', 201);
+      }
+      return http.Response('{"detail":"unexpected"}', 500);
+    }));
+    await api.saveTokens({'access_token': 'a', 'refresh_token': 'r'});
+    final session = Session(api)
+      ..user = User(id: 'u', fullName: 'Sita Sharma', phone: '+9779811111111')
+      ..contacts = [
+        Contact(id: 'c1', name: 'Asha', phone: '+9779812345678'),
+        Contact(id: 'c2', name: 'Mina', phone: '+9779800000000'),
+      ];
+    final sos = SosController(api, session, Prefs());
+
+    await sos.adoptNativeSos();
+
+    expect(created!['trigger'], 'power');
+    expect(created!['location']['lat'], 27.7172, reason: "uses the service's GPS fix");
+    expect(sos.sos?.id, 'a1');
+    expect(sos.sosPending, isFalse);
+    expect(sos.deliveries.map((d) => (d.contact.name, d.channel, d.state)), [
+      ('Asha', 'sms', SendState.sent),
+      ('Mina', 'sms', SendState.failed),
+      ('Asha', 'call', SendState.sent),
+    ]);
+    final sms = native.where((c) => c.method == 'sendSms').toList();
+    expect(sms, hasLength(2), reason: 'live link to both contacts; the first SOS SMS is not repeated');
+    expect(sms.first.arguments['message'], contains('https://x.test/t/tok'));
+    expect(native.map((c) => c.method), contains('clearNativeSos'));
+    expect(reported.map((d) => d['channel']), unorderedEquals(['sms', 'sms', 'call']));
+    expect(reported.where((d) => d['status'] == 'failed').single['detail'], 'No mobile network');
+  });
+
+  test('drops a closed-app SOS older than 12 hours', () async {
+    pending!['startedAt'] = DateTime.now().subtract(const Duration(hours: 13)).millisecondsSinceEpoch;
+    final api = Api(client: MockClient((_) async => fail('must not call the server')));
+    final sos = SosController(api, Session(api), Prefs());
+    await sos.adoptNativeSos();
+    expect(sos.sosActive, isFalse);
+    expect(pending, isNull);
+  });
+}

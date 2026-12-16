@@ -128,6 +128,13 @@ def test_sos_lifecycle_and_public_tracking(client):
     assert all(x["channel"] == "sms" for x in hist[0]["deliveries"])
 
 
+def test_power_button_and_shake_triggers(client):
+    me = _setup_sos(client)
+    a = client.post("/alerts", headers=me, json={"kind": "sos", "trigger": "power"})
+    assert a.status_code == 201 and a.json()["trigger"] == "power"
+    assert client.post("/alerts", headers=me, json={"kind": "sos", "trigger": "volume"}).status_code == 422
+
+
 def test_alert_isolation(client):
     me = _setup_sos(client)
     other = auth(register(client, phone="9841000003", name="Hari"))

@@ -1,0 +1,51 @@
+# Builds a test APK for any branch except main (no release is published).
+# Download it from the run's "Artifacts" section.
+name: Build check
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: Signing key from repository secrets (same key, so it installs over the released app)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          cat > android/key.properties <<PROPS
+          storeFile=$RUNNER_TEMP/release.jks
+          storePassword=$KEY_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=safeher
+          PROPS
+      - name: Build APK
+        run: |
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 \
+            --dart-define=API_BASE_URL=https://safeher-api-ut5l.onrender.com \
+            --dart-define=CONFIG_URL=https://atlassoftware12-cmd.github.io/safeher/config.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SafeHer-test-apk
+          path: app/build/app/outputs/flutter-apk/*-release.apk
+          retention-days: 14

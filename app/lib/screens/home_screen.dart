@@ -22,7 +22,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = context.watch<Session>();
     final sos = context.watch<SosController>();
-    final shake = context.watch<Prefs>().shakeEnabled;
+    final prefs = context.watch<Prefs>();
     final user = session.user;
     final contacts = session.contacts;
     final hasContacts = contacts.isNotEmpty;
@@ -86,8 +86,9 @@ class HomeScreen extends StatelessWidget {
           Center(
             child: Text(
               hasContacts
-                  ? 'Alerts ${contacts.length} contact${contacts.length == 1 ? '' : 's'} by SMS${shake ? ' · Shake to alert is on' : ''}'
+                  ? _summary(contacts.length, prefs)
                   : 'No trusted contacts yet',
+              textAlign: TextAlign.center,
               style: const TextStyle(color: AppColors.muted, fontSize: 13),
             ),
           ),
@@ -120,6 +121,14 @@ class HomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// e.g. "Alerts 2 contacts by SMS and a call · Shake or power ×4 works with the app closed"
+String _summary(int n, Prefs prefs) {
+  final b = StringBuffer('Alerts $n contact${n == 1 ? '' : 's'} by SMS${prefs.autoCall ? ' and a call' : ''}');
+  final ways = [if (prefs.shakeEnabled) 'Shake', if (prefs.powerEnabled) 'power ×4'];
+  if (ways.isNotEmpty) b.write('\n${ways.join(' or ')} works with the app closed');
+  return b.toString();
 }
 
 class _Action extends StatelessWidget {

@@ -9,6 +9,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../services/location.dart';
 import '../services/native.dart';
+import 'prefs.dart';
 import 'session.dart';
 
 enum SendState { sending, sent, failed, skipped }
@@ -32,10 +33,15 @@ class LocalDelivery {
 /// 4. stream location to the server until she taps "I'm safe".
 /// If the server can't be reached, SMS still goes out with a Google Maps link and the
 /// app keeps retrying; once it gets through, contacts get a second SMS with the live link.
+/// 5. if auto-call is on, call the chosen contact directly (no dialer tap).
+///
+/// With the app closed, GuardService (Android) does steps 1, 3 and 5 itself; when the app
+/// opens, [adoptNativeSos] picks that SOS up and does 2 and 4.
 class SosController extends ChangeNotifier {
-  SosController(this.api, this.session);
+  SosController(this.api, this.session, this.prefs);
   final Api api;
   final Session session;
+  final Prefs prefs;
 
   Alert? sos;
   Alert? share;
@@ -46,6 +52,7 @@ class SosController extends ChangeNotifier {
   Position? lastFix;
   DateTime? lastUploadAt;
   String? serverProblem;
+  bool sirenOn = false;
 
   bool get sosActive => sos != null || sosPending;
   bool get sharing => share != null;
@@ -56,6 +63,7 @@ class SosController extends ChangeNotifier {
   Timer? _retry;
   Timer? _shareExpiry;
   bool _flushing = false;
+  bool _adopting = false;
 
   /// After the app restarts, pick up alerts that are still active.
   Future<void> resume() async {
@@ -127,6 +135,7 @@ class SosController extends ChangeNotifier {
     notifyListeners();
 
     await _smsAll(contacts, _sosMessage(pos, created?.shareUrl));
+    await _autoCall(contacts);
 
     if (created != null) {
       await _reportDeliveries();
@@ -134,6 +143,80 @@ class SosController extends ChangeNotifier {
       _retry = Timer.periodic(const Duration(seconds: 15), (_) => _retryCreate(trigger));
     }
     if (access == LocationAccess.granted) _ensureTracking();
+  }
+
+  /// The contact called automatically after an SOS: the one chosen in settings, else the first.
+  Contact? get autoCallContact {
+    final list = session.contacts;
+    if (list.isEmpty) return null;
+    return list.firstWhere((c) => c.id == prefs.autoCallContactId, orElse: () => list.first);
+  }
+
+  Future<void> _autoCall(List<Contact> contacts) async {
+    final c = autoCallContact;
+    if (!prefs.autoCall || c == null || contacts.isEmpty) return;
+    final direct = await Native.placeCall(c.phone);
+    if (!direct) await launchUrl(Uri(scheme: 'tel', path: c.phone));
+    deliveries.add(LocalDelivery(c, 'call', SendState.sent, direct ? 'Called automatically' : 'Opened the dialer'));
+    notifyListeners();
+  }
+
+  /// Picks up an SOS that GuardService sent while the app was closed (shake / power button):
+  /// shows it, creates the live-tracking alert on the server, texts contacts the live link,
+  /// and starts streaming location.
+  Future<void> adoptNativeSos() async {
+    if (sos != null || _adopting) return;
+    _adopting = true;
+    try {
+      final rec = await Native.takeNativeSos();
+      if (rec == null) return;
+      final started = DateTime.fromMillisecondsSinceEpoch(rec['startedAt'] as int);
+      if (DateTime.now().difference(started) > const Duration(hours: 12)) {
+        await Native.clearNativeSos(); // too old to still be an emergency
+        return;
+      }
+      final trigger = rec['trigger'] as String? ?? 'shake';
+      final alreadyShown = sosPending && sosStartedAt == started;
+      sosPending = true;
+      sosStartedAt = started;
+      sosTrigger = trigger;
+      Contact byPhone(String name, String phone) => session.contacts
+          .firstWhere((c) => c.phone == phone, orElse: () => Contact(id: '', name: name, phone: phone));
+      deliveries
+        ..clear()
+        ..addAll([
+          for (final d in (rec['deliveries'] as List).cast<Map<String, dynamic>>())
+            LocalDelivery(byPhone(d['name'], d['phone']), 'sms',
+                switch (d['status']) { 'sent' => SendState.sent, 'failed' => SendState.failed, _ => SendState.sending },
+                d['detail'] as String?),
+          if (rec['called'] != null) LocalDelivery(byPhone('Trusted contact', rec['called']), 'call', SendState.sent, 'Called automatically'),
+        ]);
+      if (rec['lat'] != null && lastFix == null) {
+        lastFix = Position(
+          latitude: (rec['lat'] as num).toDouble(), longitude: (rec['lng'] as num).toDouble(),
+          accuracy: (rec['accuracy'] as num?)?.toDouble() ?? 0, hasAccuracy: rec['accuracy'] != null,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(rec['fixTime'] as int? ?? rec['startedAt'] as int),
+          altitude: 0, altitudeAccuracy: 0, heading: 0, headingAccuracy: 0, speed: 0, speedAccuracy: 0,
+        );
+      }
+      await Native.setAppSosActive(true);
+      notifyListeners();
+      if (alreadyShown) return;
+
+      final access = await LocationService.ensureAccess();
+      if (access == LocationAccess.granted) {
+        final pos = await LocationService.current(timeout: const Duration(seconds: 5));
+        if (pos != null) lastFix = pos;
+      }
+      await _retryCreate(trigger);
+      if (sosPending) {
+        _retry?.cancel();
+        _retry = Timer.periodic(const Duration(seconds: 15), (_) => _retryCreate(trigger));
+      }
+      if (access == LocationAccess.granted) _ensureTracking();
+    } finally {
+      _adopting = false;
+    }
   }
 
   Future<void> _retryCreate(String trigger) async {
@@ -150,6 +233,7 @@ class SosController extends ChangeNotifier {
       _queue[a.id] = [..._pendingPoints];
       _pendingPoints.clear();
       notifyListeners();
+      unawaited(Native.clearNativeSos().catchError((_) {})); // the server has it now
       final name = session.user?.firstName ?? 'I';
       await _smsAll(session.contacts, 'SafeHer: live location for $name\'s SOS: ${a.shareUrl}', track: false);
       await _reportDeliveries();
@@ -182,6 +266,8 @@ class SosController extends ChangeNotifier {
       await _smsAll(session.contacts, '$name is safe now. Thank you. (SafeHer)', track: false);
     }
     if (a != null) _queue.remove(a.id);
+    await setSiren(false);
+    await Native.clearNativeSos();
     sos = null;
     sosPending = false;
     sosStartedAt = null;
@@ -330,9 +416,10 @@ class SosController extends ChangeNotifier {
     }));
   }
 
-  /// Opens the dialer; the call itself is logged in alert history.
+  /// Calls directly (falls back to the dialer without the phone permission);
+  /// during an SOS the call is logged in alert history.
   Future<void> call(String phone, {String? name}) async {
-    await launchUrl(Uri(scheme: 'tel', path: phone));
+    if (!await Native.placeCall(phone)) await launchUrl(Uri(scheme: 'tel', path: phone));
     final a = sos;
     if (a != null && name != null) {
       try {
@@ -362,6 +449,12 @@ class SosController extends ChangeNotifier {
         d.reported = true;
       }
     } catch (_) {}
+  }
+
+  /// Loud alarm, even on silent, to scare someone off or get attention nearby.
+  Future<void> setSiren(bool on) async {
+    sirenOn = await Native.siren(on);
+    notifyListeners();
   }
 
   @override

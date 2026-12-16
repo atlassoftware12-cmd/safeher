@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../services/native.dart';
 import '../services/push.dart';
 
 enum SessionStatus { loading, signedOut, signedIn }
@@ -80,6 +81,7 @@ class Session extends ChangeNotifier {
       } catch (_) {}
     }
     await api.clearTokens();
+    await Native.signOut().catchError((_) {}); // stop shake / power SOS on this phone
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('cache_user');
     await prefs.remove('cache_contacts');

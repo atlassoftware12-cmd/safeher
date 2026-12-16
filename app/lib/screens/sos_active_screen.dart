@@ -76,7 +76,7 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
                 const SizedBox(height: 6),
                 Text(
                   'Started ${formatTime(started)} · ${formatDuration(DateTime.now().difference(started))} ago'
-                  '${sos.sosTrigger == 'shake' ? ' · by shake' : ''}',
+                  '${switch (sos.sosTrigger) { 'shake' => ' · by shake', 'power' => ' · by power button', _ => '' }}',
                   style: TextStyle(color: Colors.white.withValues(alpha: .9), fontSize: 15),
                 ),
                 const SizedBox(height: 18),
@@ -139,6 +139,17 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
                 ),
                 const SizedBox(height: 12),
               ],
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: sos.sirenOn ? Colors.white : AppColors.sosDeep,
+                  backgroundColor: sos.sirenOn ? AppColors.sosDeep : null,
+                  side: const BorderSide(color: AppColors.sosDeep),
+                ),
+                onPressed: () => sos.setSiren(!sos.sirenOn),
+                icon: Icon(sos.sirenOn ? Icons.volume_off : Icons.campaign_outlined),
+                label: Text(sos.sirenOn ? 'Stop siren' : 'Sound loud siren'),
+              ),
+              const SizedBox(height: 12),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: AppColors.sosDeep),
                 onPressed: () => sos.call(Config.emergencyNumber, name: Config.emergencyLabel),
@@ -191,7 +202,9 @@ class _DeliveryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final call = d.channel == 'call';
     final (icon, color, text) = switch (d.state) {
+      SendState.sent when call => (Icons.call_made, AppColors.safe, d.detail ?? 'Called'),
       SendState.sending => (null, AppColors.muted, 'Sending SMS…'),
       SendState.sent => (Icons.check_circle, AppColors.safe, 'SMS sent'),
       SendState.failed => (Icons.error, AppColors.sos, 'SMS failed · ${d.detail ?? ''}'),

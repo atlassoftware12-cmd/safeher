@@ -29,7 +29,7 @@ Future<void> main() async {
     providers: [
       ChangeNotifierProvider.value(value: session),
       ChangeNotifierProvider.value(value: prefs),
-      ChangeNotifierProvider(create: (_) => SosController(api, session)),
+      ChangeNotifierProvider(create: (_) => SosController(api, session, prefs)),
     ],
     child: const SafeHerApp(),
   ));

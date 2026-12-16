@@ -1,15 +1,16 @@
-import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import '../config.dart';
+import '../services/native.dart';
 import '../services/push.dart';
 import '../state/prefs.dart';
 import '../state/session.dart';
 import '../state/sos_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'permissions_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -18,7 +19,8 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserver {
-  Map<String, bool> _perms = {};
+  bool? _allGranted;
+  bool? _guardRunning;
 
   @override
   void initState() {
@@ -38,20 +40,25 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
     if (s == AppLifecycleState.resumed) _checkPerms(); // back from system settings
   }
 
-  Future<void> _checkPerms() async {
-    final loc = await Geolocator.checkPermission();
-    final p = {
-      'location': loc == LocationPermission.always || loc == LocationPermission.whileInUse,
-      'sms': await Permission.sms.isGranted,
-      'notifications': await Permission.notification.isGranted,
-    };
-    if (mounted) setState(() => _perms = p);
+  /// The service starts / stops a moment after a switch changes; then show its real state.
+  Future<void> _toggle(Future<void> Function(bool) set, bool v) async {
+    await set(v);
+    await Future.delayed(const Duration(milliseconds: 900));
+    _checkPerms();
   }
 
-  Future<void> _request(Permission p) async {
-    final s = await p.request();
-    if (s.isPermanentlyDenied) await openAppSettings();
-    _checkPerms();
+  Future<void> _checkPerms() async {
+    var all = true;
+    for (final p in [Permission.locationWhenInUse, Permission.sms, Permission.phone, Permission.notification]) {
+      all = all && await p.isGranted;
+    }
+    final running = await Native.guardRunning();
+    if (mounted) {
+      setState(() {
+        _allGranted = all;
+        _guardRunning = running;
+      });
+    }
   }
 
   @override
@@ -79,29 +86,82 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
             ),
           ),
         const SizedBox(height: 24),
-        const SectionLabel('SOS'),
-        Card(
-          child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            value: prefs.shakeEnabled,
-            onChanged: prefs.setShake,
-            title: const Text('Shake to send SOS', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Shake the phone hard 3 times while SafeHer is open. You still get 5 seconds to cancel.'),
-          ),
-        ),
-        const SizedBox(height: 24),
-        const SectionLabel('Permissions SOS relies on'),
+        const SectionLabel('Ways to send SOS'),
         Card(
           child: Column(children: [
-            _PermRow('Location', 'Puts your position in alerts', _perms['location'],
-                () => _request(Permission.locationWhenInUse)),
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              value: prefs.shakeEnabled,
+              onChanged: (v) => _toggle(prefs.setShake, v),
+              title: const Text('Shake the phone 3 times', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Works with SafeHer closed and the screen off. Uses some extra battery.'),
+            ),
             const Divider(indent: 16),
-            _PermRow('SMS', 'Texts contacts from your SIM, even without internet', _perms['sms'],
-                () => _request(Permission.sms)),
-            const Divider(indent: 16),
-            _PermRow('Notifications', 'Shows alerts from people who trust you', _perms['notifications'],
-                () => _request(Permission.notification)),
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              value: prefs.powerEnabled,
+              onChanged: (v) => _toggle(prefs.setPower, v),
+              title: const Text('Press the power button 4 times', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Quickly, within 3 seconds, even from the lock screen.'),
+            ),
           ]),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _guardRunning == null
+              ? ''
+              : _guardRunning!
+                  ? 'Background protection is running (you will see a "SafeHer is ready" notification).'
+                  : prefs.shakeEnabled || prefs.powerEnabled
+                      ? 'Background protection is not running yet. Open "Permissions & setup" and allow everything.'
+                      : 'Background protection is off.',
+          style: const TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+        const SizedBox(height: 24),
+        const SectionLabel('After the SMS'),
+        Card(
+          child: Column(children: [
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              value: prefs.autoCall,
+              onChanged: prefs.setAutoCall,
+              title: const Text('Call a contact automatically', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('The call starts by itself, no tap needed.'),
+            ),
+            if (prefs.autoCall && session.contacts.isNotEmpty) ...[
+              const Divider(indent: 16),
+              ListTile(
+                contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                title: const Text('Who to call', style: TextStyle(fontWeight: FontWeight.w600)),
+                trailing: DropdownButton<String>(
+                  value: context.read<SosController>().autoCallContact?.id,
+                  underline: const SizedBox.shrink(),
+                  onChanged: (id) => prefs.setAutoCallContact(id),
+                  items: [
+                    for (final c in session.contacts) DropdownMenuItem(value: c.id, child: Text(c.name)),
+                  ],
+                ),
+              ),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 24),
+        const SectionLabel('Permissions'),
+        Card(
+          child: ListTile(
+            contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+            leading: Icon(_allGranted == true ? Icons.verified_user : Icons.gpp_maybe_outlined,
+                color: _allGranted == true ? AppColors.safe : AppColors.sos),
+            title: const Text('Permissions & setup', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text(_allGranted == true
+                ? 'Everything SOS needs is allowed'
+                : 'Some permissions are missing: SOS may open the messaging app or dialer instead of sending by itself'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const PermissionsScreen()));
+              _checkPerms();
+            },
+          ),
         ),
         const SizedBox(height: 8),
         Text(
@@ -146,28 +206,6 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
       ]),
     );
   }
-}
-
-class _PermRow extends StatelessWidget {
-  const _PermRow(this.title, this.why, this.granted, this.onGrant);
-  final String title, why;
-  final bool? granted;
-  final VoidCallback onGrant;
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Text(why),
-        trailing: granted == null
-            ? null
-            : granted!
-                ? const Padding(
-                    padding: EdgeInsets.only(right: 12),
-                    child: Icon(Icons.check_circle, color: AppColors.safe),
-                  )
-                : TextButton(onPressed: onGrant, child: const Text('Allow', style: TextStyle(color: AppColors.sos, fontWeight: FontWeight.w700))),
-      );
 }
 
 class _EditProfile extends StatefulWidget {

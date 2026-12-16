@@ -2,15 +2,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/native.dart';
 import '../services/push.dart';
-import '../services/shake.dart';
+import '../state/guard_sync.dart';
 import '../state/prefs.dart';
+import '../state/session.dart';
 import '../state/sos_controller.dart';
 import '../theme.dart';
 import 'contacts_screen.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
 import 'map_screen.dart';
+import 'permissions_screen.dart';
 import 'sos_active_screen.dart';
 import 'sos_flow.dart';
 
@@ -22,18 +25,27 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _tab = 0;
-  late final ShakeDetector _shake = ShakeDetector(() {
-    if (mounted) startSosFlow(context, trigger: 'shake');
-  });
-  late final Prefs _prefs = context.read<Prefs>();
+  late final GuardSync _guard = GuardSync(context.read<Session>(), context.read<Prefs>(), context.read<SosController>());
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _prefs.addListener(_syncShake);
-    _syncShake();
+    _guard; // start syncing settings to the background service
+    // Shake / power button are detected by the Android service, open or closed. When the
+    // app is on screen it hands the trigger here, so the normal countdown screen runs.
+    Native.listen(
+      onTrigger: (kind) {
+        if (mounted) startSosFlow(context, trigger: kind);
+      },
+      onNativeSos: _adoptNative,
+    );
     _resume();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !context.read<Prefs>().setupDone) {
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PermissionsScreen(firstRun: true)));
+      }
+    });
     PushService.listen(
       onOpen: (url) => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
       onForeground: (title, body, url) {
@@ -64,28 +76,43 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Future<void> _resume() async {
     final sos = context.read<SosController>();
     await sos.resume();
-    if (mounted && sos.sosActive) {
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SosActiveScreen()));
+    if (!mounted) return;
+    if (sos.sosActive) {
+      _openSosScreen();
+    } else {
+      await _adoptNative();
     }
   }
 
-  void _syncShake() => _prefs.shakeEnabled ? _shake.start() : _shake.stop();
+  bool _sosScreenOpen = false;
+  void _openSosScreen() {
+    if (_sosScreenOpen) return;
+    _sosScreenOpen = true;
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const SosActiveScreen()))
+        .whenComplete(() => _sosScreenOpen = false);
+  }
+
+  /// An SOS sent by the service while the app was closed: show it and start live tracking.
+  Future<void> _adoptNative() async {
+    final sos = context.read<SosController>();
+    final had = sos.sosActive;
+    await sos.adoptNativeSos();
+    if (mounted && sos.sosActive && !had) _openSosScreen();
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Shake only listens while the app is open, to save battery.
     if (state == AppLifecycleState.resumed) {
-      _syncShake();
-    } else if (state == AppLifecycleState.paused) {
-      _shake.stop();
+      _guard.resync(); // a permission may have changed in system settings
+      _adoptNative();
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _prefs.removeListener(_syncShake);
-    _shake.stop();
+    _guard.dispose();
     super.dispose();
   }
 

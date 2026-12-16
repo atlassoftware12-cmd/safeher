@@ -1,0 +1,423 @@
+package com.safeher.safeher
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.sqrt
+
+/**
+ * Keeps SOS triggers working while SafeHer is closed or the screen is off:
+ * - shake the phone hard 3 times, or
+ * - press the power button 4 times quickly.
+ *
+ * If the app is on screen, the trigger is handed to it (its own countdown screen runs).
+ * Otherwise the service runs a 5 s countdown in a notification (Cancel / Send now), then
+ * texts every trusted contact from the SIM with the location, and calls the chosen
+ * contact. The app later turns this into a live-tracking alert on the server.
+ *
+ * Android requires the permanent notification for a service like this, and the shake
+ * listener keeps the CPU awake, which costs battery; the settings screen says so.
+ */
+class GuardService : Service(), SensorEventListener {
+
+    companion object {
+        const val ACTION_SYNC = "com.safeher.safeher.GUARD_SYNC"
+        const val ACTION_CANCEL = "com.safeher.safeher.GUARD_CANCEL"
+        const val ACTION_SEND_NOW = "com.safeher.safeher.GUARD_SEND_NOW"
+        const val EXTRA_FROM_UI = "from_ui"
+        private const val GUARD_ID = 41
+        private const val SOS_ID = 42
+        private const val COUNTDOWN_S = 5
+
+        @Volatile var running = false
+            private set
+
+        /** Starts or stops the service to match the saved settings. */
+        fun sync(ctx: Context, fromUi: Boolean) {
+            val store = GuardStore(ctx)
+            val i = Intent(ctx, GuardService::class.java).setAction(ACTION_SYNC).putExtra(EXTRA_FROM_UI, fromUi)
+            if (store.wanted || store.pending != null) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+                } catch (_: Exception) {
+                    // Android refused a background start; it is retried when the app next opens.
+                }
+            } else if (running) {
+                ctx.stopService(Intent(ctx, GuardService::class.java))
+            }
+        }
+
+        fun clearSosNotification(ctx: Context) =
+            ctx.getSystemService(NotificationManager::class.java).cancel(SOS_ID)
+    }
+
+    private lateinit var store: GuardStore
+    private val main = Handler(Looper.getMainLooper())
+    private var sensors: SensorManager? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var screenReceiver: BroadcastReceiver? = null
+
+    // shake: 3 hard jolts within 1.5 s (same rule as the in-app detector)
+    private val peaks = ArrayDeque<Long>()
+    private var cooldownUntil = 0L
+    private val gravity = FloatArray(3)
+    private var useLinear = true
+
+    // power button: 4 screen on/off changes within 3 s
+    private val presses = ArrayDeque<Long>()
+
+    private var countdownLeft = 0
+    private var countdownKind = ""
+    private var sending = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        store = GuardStore(this)
+        createChannels()
+        running = true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Must be called within seconds of startForegroundService, whatever happens next.
+        goForeground(intent?.getBooleanExtra(EXTRA_FROM_UI, false) ?: false)
+        when (intent?.action) {
+            ACTION_CANCEL -> cancelCountdown()
+            ACTION_SEND_NOW -> if (countdownLeft > 0) fire(countdownKind)
+        }
+        applySettings()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        stopShake()
+        stopPower()
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    // --- foreground notification ---------------------------------------------------
+
+    private fun goForeground(fromUi: Boolean) {
+        val n = guardNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // With the location type, the SOS can read GPS even while the app is closed.
+            // Android only allows it when started from the app or with "all the time" access.
+            val withLocation = granted(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                (fromUi || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            val special = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            try {
+                startForeground(GUARD_ID, n, if (withLocation) special or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else special)
+            } catch (_: Exception) {
+                startForeground(GUARD_ID, n, special)
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            startForeground(GUARD_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } else {
+            startForeground(GUARD_ID, n)
+        }
+    }
+
+    private fun guardNotification(): Notification {
+        val ways = listOfNotNull(
+            if (store.shake) "shake 3 times" else null,
+            if (store.power) "press power 4 times" else null,
+        ).joinToString(" or ")
+        return builder("guard")
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setContentTitle("SafeHer is ready")
+            .setContentText(if (ways.isEmpty()) "Protection is on" else "In danger: $ways")
+            .setOngoing(true)
+            .setContentIntent(openApp())
+            .build()
+    }
+
+    private fun applySettings() {
+        if (!store.wanted && store.pending == null && countdownLeft == 0 && !sending) {
+            stopSelf()
+            return
+        }
+        if (store.shake && store.signedIn) startShake() else stopShake()
+        if (store.power && store.signedIn) startPower() else stopPower()
+        if (countdownLeft == 0 && !sending) {
+            getSystemService(NotificationManager::class.java).notify(GUARD_ID, guardNotification())
+        }
+    }
+
+    // --- shake -------------------------------------------------------------------------
+
+    @SuppressLint("WakelockTimeout")
+    private fun startShake() {
+        if (sensors != null) return
+        val sm = getSystemService(SensorManager::class.java) ?: return
+        val linear = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        val sensor = linear ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        useLinear = linear != null
+        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        sensors = sm
+        // Without this, sensor events stop a few seconds after the screen turns off.
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeHer:shake")
+            .apply { setReferenceCounted(false); acquire() }
+    }
+
+    private fun stopShake() {
+        sensors?.unregisterListener(this)
+        sensors = null
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        val (x, y, z) = if (useLinear) Triple(e.values[0], e.values[1], e.values[2]) else {
+            for (i in 0..2) gravity[i] = 0.8f * gravity[i] + 0.2f * e.values[i]
+            Triple(e.values[0] - gravity[0], e.values[1] - gravity[1], e.values[2] - gravity[2])
+        }
+        val g = sqrt(x * x + y * y + z * z)
+        val now = SystemClock.elapsedRealtime()
+        if (g < 22f || now < cooldownUntil) return
+        if (peaks.isNotEmpty() && now - peaks.last() < 250) return // same jolt
+        peaks.addLast(now)
+        while (peaks.isNotEmpty() && now - peaks.first() > 1500) peaks.removeFirst()
+        if (peaks.size >= 3) {
+            peaks.clear()
+            cooldownUntil = now + 10_000
+            trigger("shake")
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    // --- power button --------------------------------------------------------------------
+
+    private fun startPower() {
+        if (screenReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val now = SystemClock.elapsedRealtime()
+                presses.addLast(now)
+                while (presses.isNotEmpty() && now - presses.first() > 3000) presses.removeFirst()
+                if (presses.size >= 4 && now >= cooldownUntil) {
+                    presses.clear()
+                    cooldownUntil = now + 10_000
+                    trigger("power")
+                }
+            }
+        }
+        val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, f)
+        screenReceiver = r
+    }
+
+    private fun stopPower() {
+        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenReceiver = null
+        presses.clear()
+    }
+
+    // --- trigger -> countdown -> SOS --------------------------------------------------------
+
+    private fun trigger(kind: String) {
+        if (store.appSosActive || store.pending != null || countdownLeft > 0 || sending) return
+        if (MainActivity.dispatchTrigger(kind)) return // app is on screen: it shows its own countdown
+        if (store.contacts.isEmpty()) {
+            showSos("SafeHer: no trusted contacts", "Add a contact in SafeHer so SOS has someone to alert.", false)
+            return
+        }
+        countdownKind = kind
+        countdownLeft = COUNTDOWN_S
+        tick()
+    }
+
+    private fun tick() {
+        if (countdownLeft <= 0) return
+        vibrate(400)
+        val n = store.contacts.size
+        val title = "Sending SOS in $countdownLeft s"
+        val why = if (countdownKind == "power") "Power button pressed" else "Shake detected"
+        val nb = builder("sos_countdown")
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText("$why. $n contact${if (n == 1) "" else "s"} will get your location. Tap Cancel if you're safe.")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(countdownLeft < COUNTDOWN_S)
+            .addAction(Notification.Action.Builder(null, "Cancel", serviceIntent(ACTION_CANCEL)).build())
+            .addAction(Notification.Action.Builder(null, "Send now", serviceIntent(ACTION_SEND_NOW)).build())
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) @Suppress("DEPRECATION") nb.setPriority(Notification.PRIORITY_MAX)
+        getSystemService(NotificationManager::class.java).notify(SOS_ID, nb.build())
+        main.postDelayed({
+            if (countdownLeft <= 0) return@postDelayed
+            countdownLeft -= 1
+            if (countdownLeft == 0) fire(countdownKind) else tick()
+        }, 1000)
+    }
+
+    private fun cancelCountdown() {
+        if (countdownLeft == 0) return
+        countdownLeft = 0
+        main.removeCallbacksAndMessages(null)
+        clearSosNotification(this)
+        applySettings()
+    }
+
+    private fun fire(kind: String) {
+        countdownLeft = 0
+        main.removeCallbacksAndMessages(null)
+        if (sending) return
+        sending = true
+        val contacts = store.contacts
+        val startedAt = System.currentTimeMillis()
+        val record = JSONObject().put("startedAt", startedAt).put("trigger", kind)
+            .put("deliveries", JSONArray(contacts.map { JSONObject().put("name", it.name).put("phone", it.phone).put("status", "sending") }))
+        store.pending = record
+        showSos("Sending SOS…", "Getting your location and texting your contacts.", false)
+        vibrate(1000)
+
+        Emergency.locate(this, 8_000) { loc ->
+            if (loc != null) record.put("lat", loc.latitude).put("lng", loc.longitude)
+                .put("accuracy", loc.accuracy.toDouble()).put("fixTime", loc.time)
+            store.pending = record
+            val message = sosMessage(loc)
+            val results = arrayOfNulls<JSONObject>(contacts.size)
+            var left = contacts.size
+            if (left == 0) return@locate afterSms(record, emptyList())
+            contacts.forEachIndexed { i, c ->
+                SmsSender.send(this, c.phone, message) { err ->
+                    results[i] = JSONObject().put("name", c.name).put("phone", c.phone)
+                        .put("status", if (err == null) "sent" else "failed").apply { if (err != null) put("detail", err) }
+                    left -= 1
+                    if (left == 0) afterSms(record, results.filterNotNull())
+                }
+            }
+        }
+    }
+
+    private fun afterSms(record: JSONObject, results: List<JSONObject>) {
+        record.put("deliveries", JSONArray(results))
+        val sent = results.count { it.getString("status") == "sent" }
+
+        // Open the app (if Android lets it) so it starts live tracking right away.
+        val opened = Settings.canDrawOverlays(this) && runCatching {
+            startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_NATIVE_SOS, true))
+        }.isSuccess
+
+        val phone = store.callPhone
+        var called: String? = null
+        if (store.autoCall && phone != null) {
+            // The call screen comes on top of the app; the app keeps tracking behind it.
+            if (Emergency.placeCall(this, phone)) called = phone
+        }
+        if (called != null) record.put("called", called)
+        store.pending = record
+        sending = false
+
+        val text = buildString {
+            append(if (sent == results.size) "Texted all $sent contacts" else "Texted $sent of ${results.size} contacts")
+            if (called != null) append(" · calling")
+            append(if (opened) ". Live tracking is starting." else ". Tap to start live tracking.")
+        }
+        showSos("SOS sent", text, true)
+        MainActivity.dispatchNativeSos()
+        applySettings()
+    }
+
+    private fun sosMessage(loc: Location?): String {
+        val b = StringBuilder("SOS from ${store.userName} (SafeHer). I need help, please contact me now.")
+        if (loc != null) b.append("\nLast seen: ").append(Emergency.mapsLink(loc.latitude, loc.longitude))
+        else b.append("\nMy location is not available yet. Please call me.")
+        return b.toString()
+    }
+
+    // --- helpers -----------------------------------------------------------------------------
+
+    private fun showSos(title: String, text: String, done: Boolean) {
+        val n = builder("sos_countdown")
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(!done)
+            .setContentIntent(openApp(native = true))
+            .build()
+        getSystemService(NotificationManager::class.java).notify(SOS_ID, n)
+    }
+
+    private fun builder(channel: String) =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, channel)
+        else @Suppress("DEPRECATION") Notification.Builder(this)
+
+    private fun openApp(native: Boolean = false): PendingIntent {
+        val i = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_NATIVE_SOS, native)
+        return PendingIntent.getActivity(this, if (native) 2 else 1, i,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun serviceIntent(action: String): PendingIntent {
+        val i = Intent(this, GuardService::class.java).setAction(action)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            PendingIntent.getForegroundService(this, action.hashCode(), i, PendingIntent.FLAG_IMMUTABLE)
+        else PendingIntent.getService(this, action.hashCode(), i, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun vibrate(ms: Long) {
+        val v: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        else @Suppress("DEPRECATION") v?.vibrate(ms)
+    }
+
+    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    private fun createChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("guard", "SafeHer protection", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Shown while shake / power-button SOS is on"
+            setShowBadge(false)
+        })
+        nm.createNotificationChannel(NotificationChannel("sos_countdown", "Your SOS", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Countdown and status of an SOS you sent"
+            enableVibration(false) // the service vibrates itself, once per second
+            setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        })
+    }
+}
