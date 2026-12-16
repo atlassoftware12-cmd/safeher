@@ -133,6 +133,9 @@ def test_power_button_and_shake_triggers(client):
     a = client.post("/alerts", headers=me, json={"kind": "sos", "trigger": "power"})
     assert a.status_code == 201 and a.json()["trigger"] == "power"
     assert client.post("/alerts", headers=me, json={"kind": "sos", "trigger": "volume"}).status_code == 422
+    client.post(f"/alerts/{a.json()['id']}/end", headers=me)
+    t = client.post("/alerts", headers=me, json={"kind": "sos", "trigger": "timer"})
+    assert t.status_code == 201 and t.json()["trigger"] == "timer"
 
 
 def test_alert_isolation(client):

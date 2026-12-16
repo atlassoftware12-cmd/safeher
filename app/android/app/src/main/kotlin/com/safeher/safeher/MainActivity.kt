@@ -30,6 +30,12 @@ class MainActivity : FlutterActivity() {
             return true
         }
 
+        /** The check-in timer was stopped, extended or ran out from the notification. */
+        fun dispatchCheckInChanged() {
+            val ch = channel ?: return
+            Handler(Looper.getMainLooper()).post { ch.invokeMethod("onCheckInChanged", null) }
+        }
+
         /** Tells a running app that the service sent an SOS, so it can start live tracking. */
         fun dispatchNativeSos() {
             val ch = channel ?: return
@@ -123,6 +129,50 @@ class MainActivity : FlutterActivity() {
                     result.success(Emergency.sirenOn)
                 }
                 "sirenOn" -> result.success(Emergency.sirenOn)
+                "battery" -> result.success(Emergency.battery(this))
+                "shareWhatsApp" -> {
+                    // WhatsApp's own chat picker with the message filled in: pick several
+                    // people or a family group, then tap send. (WhatsApp has no silent-send API.)
+                    val text = call.arguments as String
+                    val sent = listOf("com.whatsapp", "com.whatsapp.w4b").any { pkg ->
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg))
+                        }.isSuccess
+                    }
+                    result.success(sent)
+                }
+                "startCheckIn" -> {
+                    val minutes = (call.arguments as Number).toLong()
+                    GuardStore(this).checkInDeadline = System.currentTimeMillis() + minutes * 60_000L
+                    GuardService.sync(this, fromUi = true)
+                    result.success(GuardStore(this).checkInDeadline)
+                }
+                "stopCheckIn" -> {
+                    GuardStore(this).checkInDeadline = null
+                    GuardService.sync(this, fromUi = true)
+                    result.success(null)
+                }
+                "checkInDeadline" -> result.success(GuardStore(this).checkInDeadline)
+                "fakeRing" -> {
+                    Emergency.fakeRing(this, call.arguments as Boolean)
+                    result.success(null)
+                }
+                "showOverLock" -> {
+                    // Fake call: show over the lock screen, wake the screen, and come to the front.
+                    val on = call.arguments as Boolean
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        setShowWhenLocked(on)
+                        setTurnScreenOn(on)
+                    }
+                    if (on && !onScreen && android.provider.Settings.canDrawOverlays(this)) {
+                        runCatching {
+                            startActivity(Intent(this, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }

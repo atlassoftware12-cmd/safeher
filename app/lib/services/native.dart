@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Android-side code: MainActivity.kt, GuardService.kt (shake / power-button SOS while the
@@ -53,15 +54,45 @@ class Native {
   static Future<bool> siren(bool on) async => await _ch.invokeMethod<bool>('siren', on) ?? false;
   static Future<bool> sirenOn() async => await _ch.invokeMethod<bool>('sirenOn') ?? false;
 
+  /// Battery percentage, or null.
+  static Future<int?> battery() async {
+    try {
+      return await _ch.invokeMethod<int>('battery');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Opens WhatsApp's chat picker with [text] filled in. False if WhatsApp isn't installed.
+  static Future<bool> shareWhatsApp(String text) async => await _ch.invokeMethod<bool>('shareWhatsApp', text) ?? false;
+
+  /// Check-in timer, run by the background service so it fires even with the app closed.
+  static Future<DateTime?> startCheckIn(int minutes) async => _date(await _ch.invokeMethod<int>('startCheckIn', minutes));
+  static Future<void> stopCheckIn() => _ch.invokeMethod('stopCheckIn');
+  static Future<DateTime?> checkInDeadline() async => _date(await _ch.invokeMethod<int>('checkInDeadline'));
+  static DateTime? _date(int? ms) => ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+
+  /// Fake incoming call: ringtone + vibration, and showing over the lock screen.
+  static Future<void> fakeRing(bool on) => _ch.invokeMethod('fakeRing', on);
+  static Future<void> showOverLock(bool on) => _ch.invokeMethod('showOverLock', on);
+
   /// Calls from the service: a trigger while the app is on screen, or an SOS it just sent.
-  static void listen({required void Function(String kind) onTrigger, required void Function() onNativeSos}) {
+  static void listen({
+    required void Function(String kind) onTrigger,
+    required void Function() onNativeSos,
+  }) {
     _ch.setMethodCallHandler((call) async {
       switch (call.method) {
         case 'onTrigger':
           onTrigger(call.arguments as String);
         case 'onNativeSos':
           onNativeSos();
+        case 'onCheckInChanged':
+          checkInChanged.value++;
       }
     });
   }
+
+  /// Bumped when the check-in timer changes from the notification or runs out.
+  static final checkInChanged = ValueNotifier<int>(0);
 }

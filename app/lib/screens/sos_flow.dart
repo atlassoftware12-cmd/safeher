@@ -82,7 +82,7 @@ class _CountdownScreenState extends State<CountdownScreen> with SingleTickerProv
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
           child: Column(children: [
-            Text(widget.trigger == 'shake' ? 'Shake detected' : 'Sending SOS',
+            Text(switch (widget.trigger) { 'shake' => 'Shake detected', 'power' => 'Power button pressed', _ => 'Sending SOS' },
                 style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800)),
             const SizedBox(height: 10),
             Text('Your location will be sent to $n trusted contact${n == 1 ? '' : 's'}.',

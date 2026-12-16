@@ -85,7 +85,7 @@ class Alert(Base):
     __table_args__ = (
         CheckConstraint("kind in ('sos','share')", name="ck_alert_kind"),
         CheckConstraint("status in ('active','ended')", name="ck_alert_status"),
-        CheckConstraint("trigger in ('button','shake','power','manual')", name="ck_alert_trigger"),
+        CheckConstraint("trigger in ('button','shake','power','timer','manual')", name="ck_alert_trigger"),
         Index("ix_alerts_user_started", "user_id", "started_at"),
     )
 

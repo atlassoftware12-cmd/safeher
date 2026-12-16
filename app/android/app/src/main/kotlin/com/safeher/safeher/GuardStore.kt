@@ -30,8 +30,13 @@ class GuardStore(ctx: Context) {
             return (0 until arr.length()).map { arr.getJSONObject(it).let { o -> GuardContact(o.getString("name"), o.getString("phone")) } }
         }
 
-    /** The service should run: signed in, with a trigger switched on. */
-    val wanted get() = signedIn && (shake || power)
+    /** Check-in timer: if she hasn't tapped "I'm safe" by this time (epoch ms), SOS goes out. */
+    var checkInDeadline: Long?
+        get() = p.getLong("checkin_deadline", 0L).takeIf { it > 0 }
+        set(v) { p.edit().apply { if (v == null) remove("checkin_deadline") else putLong("checkin_deadline", v) }.commit() }
+
+    /** The service should run: signed in, with a trigger switched on or a check-in running. */
+    val wanted get() = signedIn && (shake || power || checkInDeadline != null)
 
     fun save(cfg: Map<String, Any?>) {
         val e = p.edit()

@@ -76,7 +76,7 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
                 const SizedBox(height: 6),
                 Text(
                   'Started ${formatTime(started)} · ${formatDuration(DateTime.now().difference(started))} ago'
-                  '${switch (sos.sosTrigger) { 'shake' => ' · by shake', 'power' => ' · by power button', _ => '' }}',
+                  '${switch (sos.sosTrigger) { 'shake' => ' · by shake', 'power' => ' · by power button', 'timer' => ' · check-in missed', _ => '' }}',
                   style: TextStyle(color: Colors.white.withValues(alpha: .9), fontSize: 15),
                 ),
                 const SizedBox(height: 18),
@@ -128,6 +128,21 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
                       style: TextStyle(color: AppColors.muted, fontSize: 13)),
                 ),
               const SizedBox(height: 20),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF128C4A)),
+                onPressed: () async {
+                  if (!await sos.shareOnWhatsApp() && context.mounted) {
+                    showInfo(context, 'WhatsApp is not installed on this phone.');
+                  }
+                },
+                icon: const Icon(Icons.chat_outlined),
+                label: const Text('Also send on WhatsApp'),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 6, left: 4, bottom: 12),
+                child: Text('Pick your contacts or a family group in WhatsApp, then tap send.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 13)),
+              ),
               if (sos.sos != null) ...[
                 OutlinedButton.icon(
                   onPressed: () {

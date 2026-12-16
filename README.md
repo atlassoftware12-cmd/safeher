@@ -34,6 +34,17 @@ soscode/
 7. **Shake / power-button SOS with the app closed** runs in an Android foreground service (`GuardService.kt`): shake 3 times, or press power 4 times within 3 s. Android requires its permanent "SafeHer is ready" notification, and the shake listener keeps the CPU awake, which costs battery (the power-button trigger doesn't). With the app closed, the 5 s countdown is a notification with Cancel / Send now, and the phone vibrates every second. Then the service texts every contact from the SIM, calls the chosen contact, and the app picks the SOS up to start live tracking.
 8. **Permissions are asked at first launch** on one setup screen (location, location all the time, SMS, phone, notifications, battery, open over other apps), never during an emergency. SMS and calls then go out by themselves; without the permission the app falls back to opening the messaging app or dialer.
 9. **Sideloaded APKs:** Android 13+ may block SMS / call permissions for apps installed from a file ("Restricted setting"). Fix: App info → ⋮ → Allow restricted settings, then allow again. The setup screen explains this when it happens.
+10. **WhatsApp can't be sent automatically.** WhatsApp has no API that lets another app send messages silently, and driving its screen with an Accessibility service breaks when the phone is locked (the usual shake situation) and violates WhatsApp's terms. So SMS stays the automatic channel, and the SOS screen has **Also send on WhatsApp**: WhatsApp's own picker opens with the SOS message and live link filled in, to send to several people or a family group at once.
+
+## Features
+
+- **SOS**: tap, shake 3×, or press power 4× (the last two also with the app closed). 5 s countdown, then SMS from the SIM to every trusted contact with location and battery level, an automatic call to a chosen contact, and a live-tracking link.
+- **Check-in timer**: "check in by 9:30". If she doesn't tap *I'm safe* in time, SOS goes out after a 30 s countdown, even with the app closed. *I'm safe* / *+15 min* are on the notification too.
+- **Live location sharing** for a set time (a trip), without an SOS.
+- **Siren**: loud alarm at full volume, even on silent.
+- **Fake incoming call** with the phone's real ringtone, as an excuse to leave.
+- **WhatsApp**: one tap to send the SOS message and live link.
+- Call police (100) or any contact directly, alert history, safety tips.
 
 ## Run the backend
 

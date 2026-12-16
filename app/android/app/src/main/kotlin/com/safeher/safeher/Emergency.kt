@@ -8,6 +8,10 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.media.AudioAttributes
+import android.os.BatteryManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
@@ -114,8 +118,39 @@ object Emergency {
         main.postDelayed({ finish(null) }, timeoutMs)
     }
 
+    /** Battery percentage, or null if the phone doesn't say. Contacts use it to judge urgency. */
+    fun battery(ctx: Context): Int? =
+        ctx.getSystemService(BatteryManager::class.java)
+            ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+
     fun mapsLink(lat: Double, lng: Double) =
         "https://maps.google.com/?q=${"%.6f".format(java.util.Locale.US, lat)},${"%.6f".format(java.util.Locale.US, lng)}"
+
+    // --- fake incoming call ring --------------------------------------------------------
+
+    private var ring: Ringtone? = null
+
+    /** The phone's real ringtone and vibration, for the fake-call screen. */
+    fun fakeRing(ctx: Context, on: Boolean) {
+        val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        else @Suppress("DEPRECATION") ctx.getSystemService(Vibrator::class.java)
+        ring?.stop()
+        ring = null
+        vib?.cancel()
+        if (!on) return
+        val uri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        ring = RingtoneManager.getRingtone(ctx.applicationContext, uri)?.apply {
+            audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isLooping = true
+            play()
+        }
+        val pattern = longArrayOf(0, 1000, 1000)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vib?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+        else @Suppress("DEPRECATION") vib?.vibrate(pattern, 0)
+    }
 
     // --- siren -----------------------------------------------------------------------
 

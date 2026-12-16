@@ -82,7 +82,7 @@ class LocationIn(BaseModel):
 
 class AlertCreate(BaseModel):
     kind: Literal["sos", "share"] = "sos"
-    trigger: Literal["button", "shake", "power", "manual"] = "button"
+    trigger: Literal["button", "shake", "power", "timer", "manual"] = "button"
     location: LocationIn | None = None
     # Only for kind == "share": how long the link stays live.
     duration_minutes: Annotated[int, Field(ge=5, le=240)] | None = None

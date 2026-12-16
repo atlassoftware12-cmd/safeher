@@ -8,6 +8,8 @@ import '../state/sos_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/sos_button.dart';
+import 'checkin_screen.dart';
+import 'fake_call_screen.dart';
 import 'profile_screen.dart';
 import 'share_screen.dart';
 import 'sos_active_screen.dart';
@@ -115,6 +117,18 @@ class HomeScreen extends StatelessWidget {
             Expanded(child: _Action(
               icon: Icons.lightbulb_outline, label: 'Safety\ntips', color: AppColors.warn, tint: AppColors.warnTint,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TipsScreen())),
+            )),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _Action(
+              icon: Icons.timer_outlined, label: 'Check-in\ntimer', color: AppColors.share, tint: AppColors.shareTint,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CheckInScreen())),
+            )),
+            const SizedBox(width: 12),
+            Expanded(child: _Action(
+              icon: Icons.phone_callback_outlined, label: 'Fake\ncall', color: AppColors.ink, tint: AppColors.line,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FakeCallSetupScreen())),
             )),
           ]),
         ]),

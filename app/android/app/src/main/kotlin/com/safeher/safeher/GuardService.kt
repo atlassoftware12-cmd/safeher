@@ -35,7 +35,8 @@ import kotlin.math.sqrt
 /**
  * Keeps SOS triggers working while SafeHer is closed or the screen is off:
  * - shake the phone hard 3 times, or
- * - press the power button 4 times quickly.
+ * - press the power button 4 times quickly, or
+ * - a check-in timer runs out without her tapping "I'm safe" (30 s countdown).
  *
  * If the app is on screen, the trigger is handed to it (its own countdown screen runs).
  * Otherwise the service runs a 5 s countdown in a notification (Cancel / Send now), then
@@ -51,10 +52,14 @@ class GuardService : Service(), SensorEventListener {
         const val ACTION_SYNC = "com.safeher.safeher.GUARD_SYNC"
         const val ACTION_CANCEL = "com.safeher.safeher.GUARD_CANCEL"
         const val ACTION_SEND_NOW = "com.safeher.safeher.GUARD_SEND_NOW"
+        const val ACTION_CHECKIN_SAFE = "com.safeher.safeher.CHECKIN_SAFE"
+        const val ACTION_CHECKIN_EXTEND = "com.safeher.safeher.CHECKIN_EXTEND"
         const val EXTRA_FROM_UI = "from_ui"
         private const val GUARD_ID = 41
         private const val SOS_ID = 42
         private const val COUNTDOWN_S = 5
+        /** Longer for a missed check-in: she may simply have forgotten. */
+        private const val CHECKIN_COUNTDOWN_S = 30
 
         @Volatile var running = false
             private set
@@ -94,6 +99,10 @@ class GuardService : Service(), SensorEventListener {
     private val presses = ArrayDeque<Long>()
 
     private var countdownLeft = 0
+    private var countdownTotal = COUNTDOWN_S
+    // Separate from [main]: cancelling a countdown must not cancel the check-in timer.
+    private val checkInHandler = Handler(Looper.getMainLooper())
+    private var checkInLock: PowerManager.WakeLock? = null
     private var countdownKind = ""
     private var sending = false
 
@@ -112,6 +121,17 @@ class GuardService : Service(), SensorEventListener {
         when (intent?.action) {
             ACTION_CANCEL -> cancelCountdown()
             ACTION_SEND_NOW -> if (countdownLeft > 0) fire(countdownKind)
+            ACTION_CHECKIN_SAFE -> {
+                store.checkInDeadline = null
+                if (countdownKind == "timer") cancelCountdown()
+                MainActivity.dispatchCheckInChanged()
+            }
+            ACTION_CHECKIN_EXTEND -> {
+                val base = maxOf(store.checkInDeadline ?: 0L, System.currentTimeMillis())
+                store.checkInDeadline = base + 15 * 60_000L
+                if (countdownKind == "timer") cancelCountdown()
+                MainActivity.dispatchCheckInChanged()
+            }
         }
         applySettings()
         return START_STICKY
@@ -121,6 +141,7 @@ class GuardService : Service(), SensorEventListener {
         running = false
         stopShake()
         stopPower()
+        stopCheckIn()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -152,13 +173,22 @@ class GuardService : Service(), SensorEventListener {
             if (store.shake) "shake 3 times" else null,
             if (store.power) "press power 4 times" else null,
         ).joinToString(" or ")
-        return builder("guard")
+        val due = store.checkInDeadline
+        val b = builder("guard")
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-            .setContentTitle("SafeHer is ready")
-            .setContentText(if (ways.isEmpty()) "Protection is on" else "In danger: $ways")
             .setOngoing(true)
             .setContentIntent(openApp())
-            .build()
+        if (due != null) {
+            val at = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(due))
+            b.setContentTitle("Check-in due at $at")
+                .setContentText("If you don't tap I'm safe by then, SOS goes to your contacts.")
+                .addAction(Notification.Action.Builder(null, "I'm safe", serviceIntent(ACTION_CHECKIN_SAFE)).build())
+                .addAction(Notification.Action.Builder(null, "+15 min", serviceIntent(ACTION_CHECKIN_EXTEND)).build())
+        } else {
+            b.setContentTitle("SafeHer is ready")
+                .setContentText(if (ways.isEmpty()) "Protection is on" else "In danger: $ways")
+        }
+        return b.build()
     }
 
     private fun applySettings() {
@@ -168,6 +198,7 @@ class GuardService : Service(), SensorEventListener {
         }
         if (store.shake && store.signedIn) startShake() else stopShake()
         if (store.power && store.signedIn) startPower() else stopPower()
+        if (store.checkInDeadline != null && store.signedIn) startCheckIn() else stopCheckIn()
         if (countdownLeft == 0 && !sending) {
             getSystemService(NotificationManager::class.java).notify(GUARD_ID, guardNotification())
         }
@@ -245,17 +276,56 @@ class GuardService : Service(), SensorEventListener {
         presses.clear()
     }
 
+    // --- check-in timer -----------------------------------------------------------------
+
+    private val checkInTick = object : Runnable {
+        override fun run() {
+            val due = store.checkInDeadline ?: return stopCheckIn()
+            val left = due - System.currentTimeMillis()
+            if (left <= 0) {
+                store.checkInDeadline = null
+                stopCheckIn()
+                MainActivity.dispatchCheckInChanged()
+                trigger("timer")
+                applySettings()
+                return
+            }
+            checkInHandler.postDelayed(this, minOf(left, 30_000L))
+        }
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun startCheckIn() {
+        // Handler delays stop while the CPU sleeps; the wake lock keeps the timer honest.
+        if (checkInLock == null) {
+            checkInLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeHer:checkin")
+                .apply { setReferenceCounted(false); acquire() }
+        }
+        checkInHandler.removeCallbacks(checkInTick)
+        checkInHandler.post(checkInTick)
+    }
+
+    private fun stopCheckIn() {
+        checkInHandler.removeCallbacks(checkInTick)
+        checkInLock?.let { if (it.isHeld) it.release() }
+        checkInLock = null
+    }
+
     // --- trigger -> countdown -> SOS --------------------------------------------------------
 
     private fun trigger(kind: String) {
         if (store.appSosActive || store.pending != null || countdownLeft > 0 || sending) return
-        if (MainActivity.dispatchTrigger(kind)) return // app is on screen: it shows its own countdown
+        // App on screen: it shows its own countdown. A missed check-in always uses the
+        // longer notification countdown here.
+        if (kind != "timer" && MainActivity.dispatchTrigger(kind)) return
         if (store.contacts.isEmpty()) {
             showSos("SafeHer: no trusted contacts", "Add a contact in SafeHer so SOS has someone to alert.", false)
             return
         }
         countdownKind = kind
-        countdownLeft = COUNTDOWN_S
+        countdownTotal = if (kind == "timer") CHECKIN_COUNTDOWN_S else COUNTDOWN_S
+        countdownLeft = countdownTotal
         tick()
     }
 
@@ -264,7 +334,11 @@ class GuardService : Service(), SensorEventListener {
         vibrate(400)
         val n = store.contacts.size
         val title = "Sending SOS in $countdownLeft s"
-        val why = if (countdownKind == "power") "Power button pressed" else "Shake detected"
+        val why = when (countdownKind) {
+            "power" -> "Power button pressed"
+            "timer" -> "Check-in time is up"
+            else -> "Shake detected"
+        }
         val nb = builder("sos_countdown")
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle(title)
@@ -272,7 +346,7 @@ class GuardService : Service(), SensorEventListener {
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
-            .setOnlyAlertOnce(countdownLeft < COUNTDOWN_S)
+            .setOnlyAlertOnce(countdownLeft < countdownTotal)
             .addAction(Notification.Action.Builder(null, "Cancel", serviceIntent(ACTION_CANCEL)).build())
             .addAction(Notification.Action.Builder(null, "Send now", serviceIntent(ACTION_SEND_NOW)).build())
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) @Suppress("DEPRECATION") nb.setPriority(Notification.PRIORITY_MAX)
@@ -356,9 +430,12 @@ class GuardService : Service(), SensorEventListener {
     }
 
     private fun sosMessage(loc: Location?): String {
-        val b = StringBuilder("SOS from ${store.userName} (SafeHer). I need help, please contact me now.")
+        val b = StringBuilder("SOS from ${store.userName} (SafeHer). ")
+        b.append(if (countdownKind == "timer") "I did not check in safely as planned. Please contact me now."
+                 else "I need help, please contact me now.")
         if (loc != null) b.append("\nLast seen: ").append(Emergency.mapsLink(loc.latitude, loc.longitude))
         else b.append("\nMy location is not available yet. Please call me.")
+        Emergency.battery(this)?.let { b.append("\nPhone battery: $it%") }
         return b.toString()
     }
 

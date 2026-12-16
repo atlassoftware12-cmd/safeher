@@ -134,6 +134,7 @@ class SosController extends ChangeNotifier {
     }
     notifyListeners();
 
+    _battery = await Native.battery();
     await _smsAll(contacts, _sosMessage(pos, created?.shareUrl));
     await _autoCall(contacts);
 
@@ -243,6 +244,8 @@ class SosController extends ChangeNotifier {
     }
   }
 
+  int? _battery;
+
   String _sosMessage(Position? pos, String? link) {
     final name = session.user?.fullName ?? 'A SafeHer user';
     final b = StringBuffer('SOS from $name (SafeHer). I need help, please contact me now.');
@@ -252,6 +255,7 @@ class SosController extends ChangeNotifier {
     } else if (link == null) {
       b.write('\nMy location is not available yet. Please call me.');
     }
+    if (_battery != null) b.write('\nPhone battery: $_battery%');
     return b.toString();
   }
 
@@ -450,6 +454,20 @@ class SosController extends ChangeNotifier {
       }
     } catch (_) {}
   }
+
+  /// The SOS message with the live link, for WhatsApp (sent from WhatsApp's own picker:
+  /// WhatsApp does not let other apps send silently, so SMS stays the automatic channel).
+  String whatsAppMessage() {
+    final link = sos?.shareUrl;
+    final fix = lastFix;
+    final b = StringBuffer(_sosMessage(null, link).split('\n').first);
+    if (link != null) b.write('\nLive location: $link');
+    if (fix != null) b.write('\nLast seen: ${LocationService.mapsLink(fix.latitude, fix.longitude)}');
+    if (link == null && fix == null) b.write('\nPlease call me.');
+    return b.toString();
+  }
+
+  Future<bool> shareOnWhatsApp() => Native.shareWhatsApp(whatsAppMessage());
 
   /// Loud alarm, even on silent, to scare someone off or get attention nearby.
   Future<void> setSiren(bool on) async {
