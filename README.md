@@ -1,0 +1,109 @@
+# SafeHer
+
+An Android app for women's safety. One tap sends an SOS by SMS with a live-location link to trusted contacts, and the user can share her live location on a trip.
+
+```
+soscode/
+├── backend/   FastAPI + PostgreSQL API, and the public live-tracking page
+└── app/       Flutter Android app
+```
+
+## Stack: why each piece
+
+| Choice | Why |
+|---|---|
+| Flutter (Dart) | One codebase with native-quality UI, and direct access to Android APIs (SMS, sensors, foreground services). |
+| FastAPI | Typed request checking (Pydantic) and automatic OpenAPI docs at `/docs`, with very little code. |
+| PostgreSQL | Relational data with foreign keys and constraints, so contacts, alerts and deliveries stay consistent. |
+| SQLAlchemy 2 + Alembic | Typed models, plus versioned schema migrations instead of hand-run SQL. |
+| JWT (access + rotating refresh) | Stateless API auth. The 30-min access token is renewed silently, so nobody is signed out mid-emergency. |
+| REST | The app only needs simple resources (contacts, alerts); nothing calls for GraphQL or WebSockets. |
+| Google Maps | The in-app map, and the map links in SMS that every phone can open. |
+| Geolocator | GPS fixes, plus continuous tracking through an Android foreground service while the screen is off. |
+| Firebase Cloud Messaging | Instant push to contacts who also have SafeHer. |
+| **Device SMS** (Android `SmsManager`) | Reaches **every** contact with **no internet** and no paid SMS gateway. |
+
+## Corrections to the original plan
+
+1. **"SOS sends location by push/SMS"**: push only reaches people who have the app installed. SMS is the main channel. It is sent from the user's own SIM, so it works with no mobile data and costs nothing to run. Push is an extra channel for contacts who also use SafeHer. A server-side SMS gateway (Twilio, Sparrow SMS) would cost money and still fail when the user has no internet.
+2. **A Google Maps link alone isn't "live"**: `maps.google.com/?q=lat,lng` is a single point in time. SOS creates a private tracking page (`/t/<256-bit token>`) that contacts can open in any browser. It updates every 10 s and stops showing her location as soon as she taps "I'm safe".
+3. **One-tap needs a cancel window**: pocket taps and false shakes are common. The 5-second countdown with a large Cancel button is what makes one-tap SOS safe to ship.
+4. **Location stops when the screen turns off**: tracking runs as an Android foreground service. If the app is killed, the active SOS resumes when it is opened again.
+5. **No internet at the moment of SOS**: the SMS still goes out with the last GPS position. The app retries the server every 15 s, and once it connects, contacts get a second SMS with the live link.
+6. **Phone numbers must be stored in one format** (E.164, `+9779812345678`), or the server can't tell that a contact is also a SafeHer user.
+7. **Shake alert** only works while SafeHer is open. Listening in the background all the time drains the battery, and Android restricts it. The app says so; it doesn't pretend otherwise.
+8. Permissions (SMS, location, notifications) are requested **when the first contact is added**, not during an emergency.
+
+## Run the backend
+
+```bash
+brew install postgresql@17 && brew services start postgresql@17
+createdb safeher && createdb safeher_test
+cd backend
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env            # set JWT_SECRET and PUBLIC_BASE_URL
+.venv/bin/alembic upgrade head
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+.venv/bin/python -m pytest      # integration tests against real Postgres
+```
+
+`PUBLIC_BASE_URL` goes into the SMS, so it must be an address your contacts' phones can open: your LAN IP for a demo, or a public HTTPS domain once deployed.
+
+**Push (optional):** in Firebase console → Project settings → Service accounts → Generate key, save the JSON file, then set `FIREBASE_CREDENTIALS_FILE=/path/to/key.json`.
+
+## Run the app
+
+1. Install **Android Studio** (it installs the Android SDK), then run `flutter doctor`.
+2. Optional map: add `MAPS_API_KEY=...` (Maps SDK for Android) to `app/android/local.properties`.
+3. Optional push: add your Firebase Android app with package `com.safeher.safeher` and put `google-services.json` in `app/android/app/`.
+4. Run it on a real phone (the emulator can't send SMS):
+   ```bash
+   cd app
+   flutter run --dart-define=API_BASE_URL=http://<your-mac-LAN-ip>:8000
+   flutter test
+   ```
+
+Without steps 2 and 3 the app still builds and runs: SOS uses SMS only and the map tab shows coordinates. It tells you which features are off.
+
+## Deployed setup
+
+| Piece | Where |
+|---|---|
+| Download website | GitHub Pages from `docs/`: https://atlassoftware12-cmd.github.io/safeher/ |
+| APK files | GitHub Releases (`SafeHer-arm64.apk`, `SafeHer-arm32.apk`) |
+| Backend + Postgres | Render free plan, via `render.yaml` |
+| Server address for the app | `docs/config.json`, read by the app on launch |
+
+**Deploy the backend once:** Render → New → Blueprint → choose this repo → Apply. If the URL Render gives is not `https://safeher-api.onrender.com`, put the real one in `docs/config.json` and push. Installed apps pick it up on their next launch, without reinstalling.
+
+Render free plan limits: the API sleeps after 15 min idle (the app wakes it at launch; the first request takes ~30–50 s), and the free Postgres database expires 30 days after creation unless you upgrade.
+
+**Release a new APK:** bump `version:` in `app/pubspec.yaml`, then:
+```bash
+cd app && flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 \
+  --dart-define=CONFIG_URL=https://atlassoftware12-cmd.github.io/safeher/config.json \
+  --dart-define=API_BASE_URL=https://safeher-api.onrender.com
+gh release create vX.Y.Z SafeHer-arm64.apk SafeHer-arm32.apk   # after renaming the outputs
+```
+The signing key is at `~/.safeher-keys/` (not in git). **Back it up.** If it's lost, installed apps can never be updated, only uninstalled and reinstalled.
+
+## API
+
+| Method | Path | |
+|---|---|---|
+| POST | `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout` | JWT pair, refresh rotation with reuse detection |
+| GET/PATCH | `/me` | profile |
+| PUT/DELETE | `/me/device-token` | FCM installation ID of this phone |
+| GET/POST/PUT/DELETE | `/contacts` | up to 5 trusted contacts |
+| POST | `/alerts` | start SOS (`kind=sos`) or live share (`kind=share`, `duration_minutes`) |
+| GET | `/alerts`, `/alerts/active`, `/alerts/{id}` | history, resume after restart |
+| POST | `/alerts/{id}/locations` | batched GPS points (queued while offline) |
+| POST | `/alerts/{id}/deliveries` | SMS/call results reported by the phone |
+| POST | `/alerts/{id}/end` | "I'm safe" / stop sharing |
+| GET | `/t/{token}`, `/t/{token}/data` | public tracking page for contacts |
+
+## Known limits (say these in your viva)
+
+- Release builds need an HTTPS backend; plain http is allowed only in debug builds.
+- Google Play restricts `SEND_SMS` to default SMS apps. That's fine for an academic APK; a Play Store release would need Google's emergency-app exception.
+- No login rate limiting yet. Put the API behind a reverse proxy with rate limits before going public.

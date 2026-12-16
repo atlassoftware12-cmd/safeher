@@ -1,0 +1,167 @@
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import update
+
+from app import push
+from app.db import SessionLocal
+from app.models import Alert
+from tests.conftest import auth, register
+
+
+# --- auth -------------------------------------------------------------------
+def test_register_login_and_phone_normalised(client):
+    register(client, phone="984-100-0001")
+    r = client.post("/auth/login", json={"phone": "+977 9841000001", "password": "correct-horse"})
+    assert r.status_code == 200
+    me = client.get("/me", headers=auth(r.json())).json()
+    assert me["phone"] == "+9779841000001"
+
+
+def test_duplicate_and_bad_credentials(client):
+    register(client)
+    assert client.post("/auth/register", json={
+        "full_name": "X", "phone": "9841000001", "password": "whatever123"}).status_code == 409
+    assert client.post("/auth/login", json={"phone": "9841000001", "password": "nope-nope"}).status_code == 401
+    assert client.post("/auth/login", json={"phone": "9841999999", "password": "nope-nope"}).status_code == 401
+    assert client.post("/auth/register", json={
+        "full_name": "X", "phone": "12", "password": "whatever123"}).status_code == 422
+    assert client.get("/me").status_code == 401
+    assert client.get("/me", headers={"Authorization": "Bearer junk"}).status_code == 401
+
+
+def test_refresh_rotation_and_reuse_detection(client):
+    t = register(client)
+    r1 = client.post("/auth/refresh", json={"refresh_token": t["refresh_token"]})
+    assert r1.status_code == 200
+    new = r1.json()
+    # reusing the rotated token is treated as theft: every session is revoked
+    assert client.post("/auth/refresh", json={"refresh_token": t["refresh_token"]}).status_code == 401
+    assert client.post("/auth/refresh", json={"refresh_token": new["refresh_token"]}).status_code == 401
+
+
+def test_logout_revokes(client):
+    t = register(client)
+    assert client.post("/auth/logout", json={"refresh_token": t["refresh_token"]}).status_code == 204
+    assert client.post("/auth/refresh", json={"refresh_token": t["refresh_token"]}).status_code == 401
+
+
+# --- contacts ---------------------------------------------------------------
+def test_contacts_crud_limits_and_isolation(client):
+    me = auth(register(client))
+    other = auth(register(client, phone="9841000002", name="Gita"))
+
+    r = client.post("/contacts", headers=me, json={"name": "Mum", "phone": "9841000002", "relation": "Mother"})
+    assert r.status_code == 201
+    c = r.json()
+    assert c["phone"] == "+9779841000002" and c["is_safeher_user"] is True
+
+    assert client.post("/contacts", headers=me, json={"name": "Dup", "phone": "+9779841000002"}).status_code == 409
+    assert client.post("/contacts", headers=me, json={"name": "Me", "phone": "9841000001"}).status_code == 422
+    for i in range(4):
+        assert client.post("/contacts", headers=me, json={"name": f"C{i}", "phone": f"98510000{10+i}"}).status_code == 201
+    assert client.post("/contacts", headers=me, json={"name": "Sixth", "phone": "9851000099"}).status_code == 409
+
+    # another user can't see or touch my contact
+    assert client.get("/contacts", headers=other).json() == []
+    assert client.delete(f"/contacts/{c['id']}", headers=other).status_code == 404
+
+    r = client.put(f"/contacts/{c['id']}", headers=me, json={"name": "Mom", "phone": "9841000002"})
+    assert r.json()["name"] == "Mom" and r.json()["relation"] is None
+    assert client.delete(f"/contacts/{c['id']}", headers=me).status_code == 204
+    assert len(client.get("/contacts", headers=me).json()) == 4
+
+
+# --- alerts -----------------------------------------------------------------
+def _setup_sos(client):
+    me = auth(register(client))
+    client.post("/contacts", headers=me, json={"name": "Gita", "phone": "9841000002"})
+    client.post("/contacts", headers=me, json={"name": "Ram", "phone": "9851000010"})
+    return me
+
+
+def test_sos_requires_contact(client):
+    me = auth(register(client))
+    assert client.post("/alerts", headers=me, json={"kind": "sos"}).status_code == 409
+
+
+def test_sos_lifecycle_and_public_tracking(client):
+    me = _setup_sos(client)
+    r = client.post("/alerts", headers=me, json={"kind": "sos", "trigger": "button",
+                                                 "location": {"lat": 27.7172, "lng": 85.3240, "accuracy": 12}})
+    assert r.status_code == 201
+    a = r.json()
+    assert a["status"] == "active" and a["last_lat"] == 27.7172
+    assert a["share_url"].startswith("https://safeher.test/t/")
+    token = a["share_url"].rsplit("/", 1)[1]
+
+    # double tap returns the same alert
+    again = client.post("/alerts", headers=me, json={"kind": "sos"}).json()
+    assert again["id"] == a["id"]
+
+    now = datetime.now(UTC)
+    pts = [{"lat": 27.718, "lng": 85.325, "accuracy": 8, "recorded_at": (now + timedelta(seconds=10)).isoformat()},
+           {"lat": 27.719, "lng": 85.326, "accuracy": 5, "recorded_at": (now + timedelta(seconds=20)).isoformat()}]
+    assert client.post(f"/alerts/{a['id']}/locations", headers=me, json={"points": pts}).status_code == 204
+
+    assert client.post(f"/alerts/{a['id']}/deliveries", headers=me, json={"deliveries": [
+        {"contact_name": "Ram", "contact_phone": "9851000010", "channel": "sms", "status": "sent"}]}).status_code == 204
+
+    page = client.get(f"/t/{token}")
+    assert page.status_code == 200 and "SafeHer" in page.text
+    d = client.get(f"/t/{token}/data").json()
+    assert d["status"] == "active" and d["location"]["lat"] == 27.719 and len(d["path"]) == 3
+    assert client.get("/t/not-a-real-token").status_code == 404
+
+    assert [x["id"] for x in client.get("/alerts/active", headers=me).json()] == [a["id"]]
+
+    ended = client.post(f"/alerts/{a['id']}/end", headers=me).json()
+    assert ended["status"] == "ended" and ended["ended_at"]
+    d = client.get(f"/t/{token}/data").json()
+    assert d["status"] == "ended" and d["location"] is None and d["path"] == []
+    assert client.post(f"/alerts/{a['id']}/locations", headers=me, json={"points": pts}).status_code == 409
+
+    hist = client.get("/alerts", headers=me).json()
+    assert len(hist) == 1
+    chans = {(x["channel"], x["contact_name"], x["status"]) for x in hist[0]["deliveries"]}
+    assert ("sms", "Ram", "sent") in chans
+    # Gita is not a SafeHer user, Ram isn't either -> no push rows; push disabled anyway
+    assert all(x["channel"] == "sms" for x in hist[0]["deliveries"])
+
+
+def test_alert_isolation(client):
+    me = _setup_sos(client)
+    other = auth(register(client, phone="9841000003", name="Hari"))
+    a = client.post("/alerts", headers=me, json={"kind": "sos"}).json()
+    assert client.get(f"/alerts/{a['id']}", headers=other).status_code == 404
+    assert client.post(f"/alerts/{a['id']}/end", headers=other).status_code == 404
+
+
+def test_share_expires(client):
+    me = _setup_sos(client)
+    a = client.post("/alerts", headers=me, json={"kind": "share", "trigger": "manual", "duration_minutes": 30}).json()
+    assert a["expires_at"]
+    assert client.post("/alerts", headers=me, json={"kind": "share", "trigger": "button"}).status_code == 422
+    with SessionLocal() as db:
+        db.execute(update(Alert).values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
+        db.commit()
+    assert client.get(f"/alerts/{a['id']}", headers=me).json()["status"] == "ended"
+    assert client.get("/alerts/active", headers=me).json() == []
+
+
+def test_push_to_contacts_who_use_the_app(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(push, "push_enabled", lambda: True)
+    monkeypatch.setattr(push, "_send", lambda tokens, title, body, data: sent.append((tokens, title, data)) or
+                        [(t, None, False) for t in tokens])
+
+    gita = auth(register(client, phone="9841000002", name="Gita Rai"))
+    assert client.put("/me/device-token", headers=gita, json={"token": "fcm-token-of-gita-phone"}).status_code == 204
+    me = _setup_sos(client)  # Sita adds Gita (app user) and Ram (not)
+
+    a = client.post("/alerts", headers=me, json={"kind": "sos"}).json()
+    assert len(sent) == 1
+    tokens, title, data = sent[0]
+    assert tokens == ["fcm-token-of-gita-phone"] and title == "SOS from Sita"
+    assert data["share_url"] == a["share_url"]
+    deliveries = client.get(f"/alerts/{a['id']}", headers=me).json()["deliveries"]
+    assert [(d["channel"], d["contact_name"], d["status"]) for d in deliveries] == [("push", "Gita", "sent")]

@@ -1,0 +1,142 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+def _ts(nullable: bool = False):
+    if nullable:
+        return mapped_column(DateTime(timezone=True), nullable=True)
+    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    full_name: Mapped[str] = mapped_column(String(100))
+    phone: Mapped[str] = mapped_column(String(20), unique=True)  # E.164
+    email: Mapped[str | None] = mapped_column(String(254), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = _ts()
+
+    contacts: Mapped[list["TrustedContact"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", order_by="TrustedContact.created_at"
+    )
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 hex
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = _ts(nullable=True)
+    created_at: Mapped[datetime] = _ts()
+
+
+class DeviceToken(Base):
+    """Firebase Installation ID (FID) of a phone where the user is signed in."""
+
+    __tablename__ = "device_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token: Mapped[str] = mapped_column(String(512), unique=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class TrustedContact(Base):
+    __tablename__ = "trusted_contacts"
+    __table_args__ = (UniqueConstraint("user_id", "phone", name="uq_contact_user_phone"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    phone: Mapped[str] = mapped_column(String(20))  # E.164
+    relation: Mapped[str | None] = mapped_column(String(40))  # e.g. "Mother"
+    created_at: Mapped[datetime] = _ts()
+
+    user: Mapped[User] = relationship(back_populates="contacts")
+
+
+class Alert(Base):
+    """An SOS alert or a live-location share session. Both expose a public tracking link."""
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        CheckConstraint("kind in ('sos','share')", name="ck_alert_kind"),
+        CheckConstraint("status in ('active','ended')", name="ck_alert_status"),
+        CheckConstraint("trigger in ('button','shake','manual')", name="ck_alert_trigger"),
+        Index("ix_alerts_user_started", "user_id", "started_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(8))
+    trigger: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(8), default="active")
+    share_token: Mapped[str] = mapped_column(String(64), unique=True)
+    started_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime | None] = _ts(nullable=True)
+    ended_at: Mapped[datetime | None] = _ts(nullable=True)
+
+    last_lat: Mapped[float | None] = mapped_column(Float)
+    last_lng: Mapped[float | None] = mapped_column(Float)
+    last_accuracy: Mapped[float | None] = mapped_column(Float)
+    last_location_at: Mapped[datetime | None] = _ts(nullable=True)
+
+    user: Mapped[User] = relationship()
+    deliveries: Mapped[list["AlertDelivery"]] = relationship(
+        cascade="all, delete-orphan", order_by="AlertDelivery.created_at"
+    )
+
+
+class AlertLocation(Base):
+    __tablename__ = "alert_locations"
+    __table_args__ = (Index("ix_alert_locations_alert_time", "alert_id", "recorded_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    alert_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("alerts.id", ondelete="CASCADE"))
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    accuracy: Mapped[float | None] = mapped_column(Float)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AlertDelivery(Base):
+    """What actually happened when notifying a contact. Name/phone are snapshots, so
+    history stays correct after a contact is edited or deleted."""
+
+    __tablename__ = "alert_deliveries"
+    __table_args__ = (
+        CheckConstraint("channel in ('sms','push','call')", name="ck_delivery_channel"),
+        CheckConstraint("status in ('sent','failed','skipped')", name="ck_delivery_status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    alert_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("alerts.id", ondelete="CASCADE"), index=True)
+    contact_name: Mapped[str] = mapped_column(String(100))
+    contact_phone: Mapped[str] = mapped_column(String(20))
+    channel: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(8))
+    detail: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()

@@ -1,0 +1,138 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../api/api.dart';
+import '../api/models.dart';
+import '../services/push.dart';
+
+enum SessionStatus { loading, signedOut, signedIn }
+
+/// Who is signed in, and her trusted contacts.
+class Session extends ChangeNotifier {
+  Session(this.api) {
+    api.onSessionExpired = () {
+      user = null;
+      contacts = [];
+      status = SessionStatus.signedOut;
+      notifyListeners();
+    };
+  }
+
+  final Api api;
+  SessionStatus status = SessionStatus.loading;
+  User? user;
+  List<Contact> contacts = [];
+  bool contactsLoaded = false;
+
+  Future<void> restore() async {
+    await api.loadTokens();
+    if (!api.hasSession) {
+      status = SessionStatus.signedOut;
+      notifyListeners();
+      return;
+    }
+    try {
+      await _loadUser();
+    } on ApiException catch (e) {
+      if (!e.isNetwork) {
+        await api.clearTokens();
+        status = SessionStatus.signedOut;
+        notifyListeners();
+        return;
+      }
+      // Offline at launch: stay signed in with the cached profile and contacts,
+      // so SOS by SMS still works without internet.
+      await _loadCache();
+    }
+    status = SessionStatus.signedIn;
+    notifyListeners();
+    PushService.register(api);
+  }
+
+  Future<void> login(String phone, String password) async {
+    await api.saveTokens(await api.postPublic('/auth/login', {'phone': phone, 'password': password}));
+    await _afterAuth();
+  }
+
+  Future<void> register(String name, String phone, String password, String? email) async {
+    await api.saveTokens(await api.postPublic('/auth/register', {
+      'full_name': name, 'phone': phone, 'password': password,
+      if (email != null && email.isNotEmpty) 'email': email,
+    }));
+    await _afterAuth();
+  }
+
+  Future<void> _afterAuth() async {
+    await _loadUser();
+    status = SessionStatus.signedIn;
+    notifyListeners();
+    PushService.register(api);
+  }
+
+  Future<void> logout() async {
+    await PushService.unregister(api);
+    final refresh = api.refreshToken;
+    if (refresh != null) {
+      try {
+        await api.postPublic('/auth/logout', {'refresh_token': refresh});
+      } catch (_) {}
+    }
+    await api.clearTokens();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('cache_user');
+    await prefs.remove('cache_contacts');
+    user = null;
+    contacts = [];
+    contactsLoaded = false;
+    status = SessionStatus.signedOut;
+    notifyListeners();
+  }
+
+  Future<void> _loadUser() async {
+    final me = await api.get('/me') as Map<String, dynamic>;
+    user = User.fromJson(me);
+    (await SharedPreferences.getInstance()).setString('cache_user', jsonEncode(me));
+    await loadContacts();
+  }
+
+  Future<void> _loadCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    final u = prefs.getString('cache_user');
+    final c = prefs.getString('cache_contacts');
+    if (u != null) user = User.fromJson(jsonDecode(u));
+    if (c != null) {
+      contacts = [for (final x in jsonDecode(c) as List) Contact.fromJson(x)];
+      contactsLoaded = true;
+    }
+  }
+
+  Future<void> updateProfile({required String fullName, String? email}) async {
+    user = User.fromJson(await api.patch('/me', {'full_name': fullName, 'email': (email?.isEmpty ?? true) ? null : email}));
+    notifyListeners();
+  }
+
+  Future<void> loadContacts() async {
+    final list = await api.get('/contacts') as List;
+    contacts = [for (final c in list) Contact.fromJson(c)];
+    contactsLoaded = true;
+    (await SharedPreferences.getInstance()).setString('cache_contacts', jsonEncode(list));
+    notifyListeners();
+  }
+
+  Future<void> saveContact({String? id, required String name, required String phone, String? relation}) async {
+    final body = {'name': name, 'phone': phone, 'relation': (relation?.isEmpty ?? true) ? null : relation};
+    if (id == null) {
+      await api.post('/contacts', body);
+    } else {
+      await api.put('/contacts/$id', body);
+    }
+    await loadContacts();
+  }
+
+  Future<void> deleteContact(String id) async {
+    await api.delete('/contacts/$id');
+    await loadContacts();
+  }
+}
