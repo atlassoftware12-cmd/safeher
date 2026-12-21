@@ -115,14 +115,21 @@ class _SosActiveScreenState extends State<SosActiveScreen> {
               _RecordingCard(sos: sos),
               const SizedBox(height: 16),
               const SectionLabel('Who has been alerted'),
-              Card(
-                child: Column(children: [
-                  for (final (i, d) in sos.deliveries.indexed) ...[
-                    if (i > 0) const Divider(indent: 72),
-                    _DeliveryRow(d, onCall: () => sos.call(d.contact.phone, name: d.contact.name)),
-                  ],
-                ]),
-              ),
+              if (sos.deliveries.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(left: 4, bottom: 4),
+                  child: Text('Sending results show here as each SMS goes out.',
+                      style: TextStyle(color: AppColors.muted, fontSize: 13, height: 1.4)),
+                )
+              else
+                Card(
+                  child: Column(children: [
+                    for (final (i, d) in sos.deliveries.indexed) ...[
+                      if (i > 0) const Divider(indent: 72),
+                      _DeliveryRow(d, onCall: () => sos.call(d.contact.phone, name: d.contact.name)),
+                    ],
+                  ]),
+                ),
               if (contacts.any((c) => c.isSafeHerUser))
                 const Padding(
                   padding: EdgeInsets.only(top: 8, left: 4),

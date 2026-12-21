@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -28,14 +29,39 @@ class Config {
     try {
       final res = await http.get(Uri.parse(configUrl)).timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return;
-      final url = (jsonDecode(res.body) as Map)['api_base_url'];
+      final j = jsonDecode(res.body) as Map;
+      final url = j['api_base_url'];
       if (url is String && url.startsWith('https://')) {
         apiBaseUrl = url.replaceAll(RegExp(r'/+$'), '');
         await prefs.setString('api_base_url', apiBaseUrl);
       }
+      final latest = j['latest_version'];
+      final page = j['download_page'];
+      if (page is String && page.startsWith('https://')) downloadPage = page;
+      if (latest is String && isNewer(latest, appVersion)) updateAvailable.value = latest;
     } catch (_) {
       // offline: keep the cached / built-in address
     }
+  }
+
+  /// This build's version. Keep in step with `version:` in pubspec.yaml (a test checks).
+  static const appVersion = '1.5.0';
+
+  /// Where to get a newer APK; config.json can override it.
+  static String downloadPage = 'https://safeher.atlassoftware12.workers.dev/#download';
+
+  /// Set to the newer version number when config.json announces one.
+  static final updateAvailable = ValueNotifier<String?>(null);
+
+  /// True if version [a] (like "1.10.2") is newer than [b].
+  static bool isNewer(String a, String b) {
+    List<int> parts(String v) => [for (final p in v.split('+').first.split('.')) int.tryParse(p) ?? 0];
+    final x = parts(a), y = parts(b);
+    for (var i = 0; i < 3; i++) {
+      final d = (i < x.length ? x[i] : 0) - (i < y.length ? y[i] : 0);
+      if (d != 0) return d > 0;
+    }
+    return false;
   }
 
   /// Seconds to cancel an accidental SOS before anything is sent.

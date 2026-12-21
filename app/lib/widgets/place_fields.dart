@@ -105,7 +105,10 @@ class _TypeAheadState<T extends Object> extends State<_TypeAhead<T>> {
           labelText: widget.label,
           helperText: widget.helper,
           prefixIcon: _value != null && widget.leading != null
-              ? Padding(padding: const EdgeInsets.fromLTRB(14, 0, 8, 0), child: widget.leading!(_value as T))
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+                  child: Center(widthFactor: 1, child: widget.leading!(_value as T)),
+                )
               : const Icon(Icons.search),
           prefixIconConstraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           suffixIcon: controller.text.isEmpty
@@ -203,7 +206,7 @@ class CountryField extends StatelessWidget {
         display: (c) => c.name,
         tileTitle: (c) => c.name,
         tileSubtitle: (c) => c.dialText,
-        leading: (c) => Text(c.flag, style: const TextStyle(fontSize: 22)),
+        leading: (c) => Text(c.flag, style: const TextStyle(fontSize: 22, height: 1)),
         onChanged: onChanged,
         missingMessage: 'Choose your country',
       );

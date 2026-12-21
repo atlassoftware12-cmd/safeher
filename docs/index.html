@@ -100,6 +100,19 @@ summary:after{content:"+";font-size:22px;line-height:1;color:var(--muted)}
 details[open] summary:after{content:"−"}
 details p,details ol{margin:0 0 18px;color:var(--muted)}
 code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:#f3eef0;padding:2px 6px;border-radius:6px;word-break:break-all}
+.watch{display:inline-flex;align-items:center;gap:10px;margin-top:18px;font-weight:600;text-decoration:none;color:var(--ink)}
+.watch:hover{color:var(--sos)}
+.play{width:34px;height:34px;border-radius:50%;background:var(--sos);position:relative;flex:none}
+.play:after{content:"";position:absolute;left:13px;top:10px;border-left:11px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent}
+.video{border-radius:18px;overflow:hidden;border:1px solid var(--line);background:#000;aspect-ratio:16/9;max-width:960px}
+.video video{width:100%;height:100%;display:block}
+.vid-links{margin-top:12px;font-size:14px;color:var(--muted)}
+.update{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:960px}
+@media (max-width:760px){.update{grid-template-columns:1fr}}
+.update .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:22px}
+.update h3{margin:0 0 8px;font-size:17px}.update p,.update ol{margin:0;color:var(--muted);font-size:15px}
+.update ol{padding-left:20px}.update li{margin-bottom:6px}
+.update .btn{margin-top:16px}
 footer{padding:40px 0 56px;border-top:1px solid var(--line);color:var(--muted);font-size:14px;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
 </style>
 </head>
@@ -110,7 +123,7 @@ footer{padding:40px 0 56px;border-top:1px solid var(--line);color:var(--muted);f
       <svg width="22" height="26" viewBox="0 0 86 100" aria-hidden="true"><path fill="#c4122f" d="M43 0 86 16v32c0 28-20 44-43 52C20 92 0 76 0 48V16z"/><path fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" d="M24 50l15 16 25-30"/></svg>
       <span>Safe<b>Her</b></span>
     </a>
-    <div class="links"><a href="#how">How it works</a><a href="#install">Install</a><a href="#devices">Devices</a><a href="#faq">FAQ</a></div>
+    <div class="links"><a href="#video">Video</a><a href="#how">How it works</a><a href="#install">Install</a><a href="#update">Update</a><a href="#devices">Devices</a><a href="#faq">FAQ</a></div>
   </nav>
 
   <header class="hero">
@@ -135,6 +148,7 @@ footer{padding:40px 0 56px;border-top:1px solid var(--line);color:var(--muted);f
         <div class="meta"><span>APK<span data-size="SafeHer-arm64.apk"></span></span><span>Android 7.0 or newer</span><span>Most phones from 2017 on</span></div>
         <p class="alt">Older or low-cost phone and the install fails? <a href="https://safeher.atlassoftware12.workers.dev/download/SafeHer-arm32.apk" download>Download the 32-bit version<span data-size="SafeHer-arm32.apk"></span></a>.</p>
       </div>
+      <a class="watch" href="#video"><span class="play" aria-hidden="true"></span>Watch how it works (2 min)</a>
     </div>
 
     <div class="phone" aria-hidden="true">
@@ -148,11 +162,25 @@ footer{padding:40px 0 56px;border-top:1px solid var(--line);color:var(--muted);f
           <div class="s-tile"><div class="s-ic" style="background:#eeeafb"></div>Share live location</div>
           <div class="s-tile"><div class="s-ic" style="background:var(--safe-tint)"></div>Call a contact</div>
         </div>
-        <div class="s-nav"><span class="on"><i></i>Home</span><span><i></i>Map</span><span><i></i>Contacts</span><span><i></i>History</span></div>
+        <div class="s-nav"><span class="on"><i></i>Home</span><span><i></i>Map</span><span><i></i>Blood</span><span><i></i>Contacts</span><span><i></i>History</span></div>
       </div>
     </div>
   </header>
 </div>
+
+<section id="video">
+  <div class="wrap">
+    <h2>Watch how it works</h2>
+    <p class="sec-lede">Two minutes: install, set up, send an SOS, and what your contacts see.</p>
+    <div class="video">
+      <video controls preload="none" playsinline poster="video/poster.jpg">
+        <source src="video/safeher-how-it-works.mp4" type="video/mp4">
+        <a href="video/safeher-how-it-works.mp4">Download the video</a>
+      </video>
+    </div>
+    <p class="vid-links">Slow connection? <a href="video/safeher-how-it-works.mp4" download>Download the video (3.5 MB)</a> and watch it offline.</p>
+  </div>
+</section>
 
 <section id="how">
   <div class="wrap">
@@ -191,6 +219,29 @@ footer{padding:40px 0 56px;border-top:1px solid var(--line);color:var(--muted);f
       <div class="step"><h3>Open the file</h3><p>Tap the notification, or open <strong>Files → Downloads → SafeHer-arm64.apk</strong>.</p></div>
       <div class="step"><h3>Allow the install</h3><p>When asked, go to Settings, turn on <strong>Allow from this source</strong> for your browser, then go back and tap <strong>Install</strong>.</p></div>
       <div class="step"><h3>Set it up</h3><p>Create your account, add trusted contacts, and allow Location and SMS when asked.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="update">
+  <div class="wrap">
+    <h2>Update the app</h2>
+    <p class="sec-lede">When a new version is out, SafeHer shows an <strong>Update</strong> banner on its home screen (from version 1.5.0 on). The latest version is always at the links below.</p>
+    <div class="update">
+      <div class="card">
+        <h3>How to update</h3>
+        <ol>
+          <li>On your phone, tap <strong>Update</strong> in the app, or <strong>Download the latest version</strong> on this page.</li>
+          <li>Open the downloaded file and tap <strong>Update</strong>.</li>
+          <li>That's it. Your account, contacts and settings stay. No need to uninstall first.</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>Latest version<span class="ver"></span></h3>
+        <p>Install it over the old one. Only files from this page are signed with the SafeHer key, so Android accepts them as an update.</p>
+        <a class="btn btn-primary" href="https://safeher.atlassoftware12.workers.dev/download/SafeHer-arm64.apk" download>Download the latest version</a>
+        <p class="alt">Older phone? <a href="https://safeher.atlassoftware12.workers.dev/download/SafeHer-arm32.apk" download>32-bit version</a> · <a href="https://github.com/atlassoftware12-cmd/safeher/releases">What's new in each version</a></p>
+      </div>
     </div>
   </div>
 </section>

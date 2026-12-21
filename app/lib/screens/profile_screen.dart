@@ -245,6 +245,10 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
           },
           child: const Text('Sign out'),
         ),
+        const SizedBox(height: 16),
+        const Center(
+          child: Text('SafeHer ${Config.appVersion}', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+        ),
       ]),
     );
   }

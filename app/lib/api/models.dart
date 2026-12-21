@@ -33,7 +33,9 @@ class Contact {
   Contact({required this.id, required this.name, required this.phone, this.relation, this.isSafeHerUser = false});
 
   String get initials {
-    final parts = name.trim().split(RegExp(r'\s+'));
+    // Letters and digits only, so "Rita (sister)" gives "RS", not "R(".
+    final parts = name.split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
     return (parts.first[0] + (parts.length > 1 ? parts.last[0] : '')).toUpperCase();
   }
 

@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+
+import '../config.dart';
 import '../state/prefs.dart';
 import '../state/session.dart';
 import '../state/sos_controller.dart';
@@ -78,6 +81,21 @@ class HomeScreen extends StatelessWidget {
               text: 'Sharing live location until ${formatTime(sos.share!.expiresAt!)}',
               action: 'Manage',
               onAction: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShareScreen())),
+            ),
+          if (!sos.sosActive)
+            ValueListenableBuilder<String?>(
+              valueListenable: Config.updateAvailable,
+              builder: (context, latest, _) => latest == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Notice(
+                        icon: Icons.system_update, tone: Tone.share,
+                        text: 'SafeHer $latest is ready. Your account and contacts stay.',
+                        action: 'Update',
+                        onAction: () => launchUrl(Uri.parse(Config.downloadPage), mode: LaunchMode.externalApplication),
+                      ),
+                    ),
             ),
           const SizedBox(height: 8),
           Center(
