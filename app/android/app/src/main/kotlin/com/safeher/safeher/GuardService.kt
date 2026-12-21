@@ -34,7 +34,7 @@ import kotlin.math.sqrt
 
 /**
  * Keeps SOS triggers working while SafeHer is closed or the screen is off:
- * - shake the phone hard 3 times, or
+ * - shake the phone hard 5 times, or
  * - press the power button 4 times quickly, or
  * - a check-in timer runs out without her tapping "I'm safe" (30 s countdown).
  *
@@ -49,6 +49,8 @@ import kotlin.math.sqrt
 class GuardService : Service(), SensorEventListener {
 
     companion object {
+        const val SHAKE_COUNT = 5
+        const val SHAKE_WINDOW_MS = 3000L
         const val ACTION_SYNC = "com.safeher.safeher.GUARD_SYNC"
         const val ACTION_CANCEL = "com.safeher.safeher.GUARD_CANCEL"
         const val ACTION_SEND_NOW = "com.safeher.safeher.GUARD_SEND_NOW"
@@ -100,7 +102,8 @@ class GuardService : Service(), SensorEventListener {
     private var wakeLock: PowerManager.WakeLock? = null
     private var screenReceiver: BroadcastReceiver? = null
 
-    // shake: 3 hard jolts within 1.5 s (same rule as the in-app detector)
+    // shake: SHAKE_COUNT hard jolts within SHAKE_WINDOW_MS. Five (not three) so walking,
+    // running or a bag being dropped doesn't start a countdown; 3 s leaves time for five.
     private val peaks = ArrayDeque<Long>()
     private var cooldownUntil = 0L
     private val gravity = FloatArray(3)
@@ -229,12 +232,12 @@ class GuardService : Service(), SensorEventListener {
 
     private fun guardNotification(): Notification {
         val ways = listOfNotNull(
-            if (store.shake) "shake 3 times" else null,
+            if (store.shake) "shake $SHAKE_COUNT times" else null,
             if (store.power) "press power 4 times" else null,
         ).joinToString(" or ")
         val due = store.checkInDeadline
         val b = builder("guard")
-            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setSmallIcon(R.drawable.ic_stat_safeher)
             .setOngoing(true)
             .setContentIntent(openApp())
         if (AudioRecorder.running) {
@@ -302,8 +305,8 @@ class GuardService : Service(), SensorEventListener {
         if (g < 22f || now < cooldownUntil) return
         if (peaks.isNotEmpty() && now - peaks.last() < 250) return // same jolt
         peaks.addLast(now)
-        while (peaks.isNotEmpty() && now - peaks.first() > 1500) peaks.removeFirst()
-        if (peaks.size >= 3) {
+        while (peaks.isNotEmpty() && now - peaks.first() > SHAKE_WINDOW_MS) peaks.removeFirst()
+        if (peaks.size >= SHAKE_COUNT) {
             peaks.clear()
             cooldownUntil = now + 10_000
             trigger("shake")
@@ -404,7 +407,7 @@ class GuardService : Service(), SensorEventListener {
             else -> "Shake detected"
         }
         val nb = builder("sos_countdown")
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(R.drawable.ic_stat_safeher)
             .setContentTitle(title)
             .setContentText("$why. $n contact${if (n == 1) "" else "s"} will get your location. Tap Cancel if you're safe.")
             .setCategory(Notification.CATEGORY_ALARM)
@@ -610,7 +613,7 @@ class GuardService : Service(), SensorEventListener {
 
     private fun showSos(title: String, text: String, done: Boolean) {
         val n = builder("sos_countdown")
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(R.drawable.ic_stat_safeher)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))

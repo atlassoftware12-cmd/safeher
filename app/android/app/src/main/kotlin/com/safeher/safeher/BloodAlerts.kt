@@ -143,7 +143,7 @@ object BloodAlerts {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(ctx, CHANNEL) else Notification.Builder(ctx)
-        val n = b.setSmallIcon(android.R.drawable.ic_dialog_info)
+        val n = b.setSmallIcon(R.drawable.ic_stat_safeher)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))

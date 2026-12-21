@@ -100,7 +100,7 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               value: prefs.shakeEnabled,
               onChanged: (v) => _toggle(prefs.setShake, v),
-              title: const Text('Shake the phone 3 times', style: TextStyle(fontWeight: FontWeight.w600)),
+              title: const Text('Shake the phone 5 times', style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: const Text('Works with SafeHer closed and the screen off. Uses some extra battery.'),
             ),
             const Divider(indent: 16),

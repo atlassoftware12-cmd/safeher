@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Color;
 
 import 'package:geolocator/geolocator.dart';
 
@@ -46,6 +47,8 @@ class LocationService {
           notificationText: text,
           enableWakeLock: true,
           setOngoing: true,
+          notificationIcon: AndroidResource(name: 'ic_stat_safeher', defType: 'drawable'),
+          color: Color(0xFFC4122F),
         ),
       ),
     );

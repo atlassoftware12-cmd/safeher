@@ -164,7 +164,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
               SwitchListTile(
                 value: prefs.shakeEnabled,
                 onChanged: prefs.setShake,
-                title: const Text('Shake the phone 3 times', style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text('Shake the phone 5 times', style: TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: const Text('Works with SafeHer closed and the screen off. Uses some extra battery.'),
               ),
               const Divider(indent: 16),
