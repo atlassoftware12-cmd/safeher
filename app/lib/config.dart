@@ -45,7 +45,7 @@ class Config {
   }
 
   /// This build's version. Keep in step with `version:` in pubspec.yaml (a test checks).
-  static const appVersion = '1.6.0';
+  static const appVersion = '1.6.1';
 
   /// Where to get a newer APK; config.json can override it.
   static String downloadPage = 'https://safeher.atlassoftware12.workers.dev/#download';
