@@ -1,0 +1,51 @@
+# Opens the release build on Android emulators and fails if the app closes by itself.
+# Run it from the Actions tab, or: gh workflow run smoke-test.yml --ref <branch>
+name: Smoke test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+      - name: Build release APK for the emulator (x86_64)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release --split-per-abi --target-platform android-x64 \
+            --dart-define=API_BASE_URL=https://safeher-api-ut5l.onrender.com \
+            --dart-define=CONFIG_URL=https://safeher.atlassoftware12.workers.dev/config.json
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Open the app on Android API ${{ matrix.api }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: ./.github/scripts/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-api${{ matrix.api }}
+          path: |
+            smoke-*.txt
+            smoke-screen.png
