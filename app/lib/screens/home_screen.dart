@@ -168,10 +168,10 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-/// e.g. "Alerts 2 contacts by SMS and a call · Shake or power ×4 works with the app closed"
+/// e.g. "Alerts 2 contacts by SMS and a call · Shake ×5 or power ×4 works with the app closed"
 String _summary(int n, Prefs prefs) {
   final b = StringBuffer('Alerts $n contact${n == 1 ? '' : 's'} by SMS${prefs.autoCall ? ' and a call' : ''}');
-  final ways = [if (prefs.shakeEnabled) 'Shake', if (prefs.powerEnabled) 'power ×4'];
+  final ways = [if (prefs.shakeEnabled) 'Shake ×5', if (prefs.powerEnabled) 'power ×4'];
   if (ways.isNotEmpty) b.write('\n${ways.join(' or ')} works with the app closed');
   return b.toString();
 }
