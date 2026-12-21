@@ -69,10 +69,6 @@ class GuardStore(ctx: Context) {
         set(v) { p.edit().apply { if (v == null) remove("sos_key") else putString("sos_key", v) }.apply() }
     val online get() = apiBase != null && sosKey != null
 
-    /** Server time of the last blood-request check (ISO 8601). */
-    var bloodSince: String?
-        get() = p.getString("blood_since", null)
-        set(v) { p.edit().putString("blood_since", v).apply() }
 
     /** The SOS whose audio / location the service is sending (also for SOS started in the app). */
     var uplinkAlertId: String?

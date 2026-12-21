@@ -49,9 +49,6 @@ class TokenPair(BaseModel):
     token_type: str = "bearer"
 
 
-BloodGroup = Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
-
-
 class UserOut(ORM):
     id: uuid.UUID
     full_name: str
@@ -59,8 +56,6 @@ class UserOut(ORM):
     email: str | None
     country: str
     district: str | None
-    blood_group: str | None
-    blood_donor: bool
     created_at: datetime
 
 
@@ -69,8 +64,6 @@ class UserUpdate(BaseModel):
     email: EmailStr | None = None
     country: CountryCode | None = None
     district: DistrictText | None = None
-    blood_group: BloodGroup | None = None
-    blood_donor: bool | None = None
 
 
 class DeviceTokenIn(BaseModel):
@@ -148,69 +141,3 @@ class AlertOut(ORM):
     last_location_at: datetime | None
     share_url: str
     deliveries: list[DeliveryOut] = []
-
-
-# --- blood ------------------------------------------------------------------
-class BloodRequestIn(BaseModel):
-    blood_group: BloodGroup
-    units: Annotated[int, Field(ge=1, le=10)] = 1
-    hospital: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
-    district: DistrictText | None = None
-    lat: Lat | None = None
-    lng: Lng | None = None
-    urgency: Literal["normal", "urgent", "critical"] = "normal"
-    needed_by: date | None = None
-    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
-    contact_phone: Phone | None = None  # defaults to her own number
-
-
-class BloodOfferOut(BaseModel):
-    id: uuid.UUID
-    request_id: uuid.UUID
-    request_group: str  # the blood group the request asks for
-    donor_group: str
-    status: str
-    created_at: datetime
-    # Only once she has accepted the offer:
-    donor_name: str | None = None
-    donor_phone: str | None = None
-
-
-class BloodRequestOut(BaseModel):
-    """What everyone sees: no name, no phone, location rounded to about 1 km."""
-
-    id: uuid.UUID
-    blood_group: str
-    units: int
-    hospital: str
-    district: str | None
-    lat: float | None
-    lng: float | None
-    urgency: str
-    needed_by: date | None
-    note: str | None
-    status: str
-    created_at: datetime
-    expires_at: datetime
-    offers: int
-    mine: bool
-    can_donate: bool  # her blood group can be given to this request
-    my_offer: str | None = None  # pending / accepted / declined / withdrawn
-    # Only for a donor whose offer was accepted:
-    contact_name: str | None = None
-    contact_phone: str | None = None
-
-
-class MyBloodRequestOut(BloodRequestOut):
-    offer_list: list[BloodOfferOut] = []
-
-
-class BloodCloseIn(BaseModel):
-    status: Literal["fulfilled", "cancelled"]
-
-
-class BloodInbox(BaseModel):
-    server_time: datetime
-    requests: list[BloodRequestOut]  # new requests she could donate to
-    offers: list[BloodOfferOut]  # new offers on her requests
-    accepted: list[BloodRequestOut]  # her offers that were accepted

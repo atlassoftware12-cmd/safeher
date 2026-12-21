@@ -25,10 +25,6 @@ def update_me(body: UserUpdate, user: CurrentUser, db: DB):
         user.full_name = body.full_name
     if "email" in body.model_fields_set:
         user.email = body.email.lower() if body.email else None
-    if "blood_group" in body.model_fields_set:
-        user.blood_group = body.blood_group
-    if body.blood_donor is not None:
-        user.blood_donor = body.blood_donor
     if body.country is not None or "district" in body.model_fields_set:
         country = body.country or user.country
         if "district" in body.model_fields_set:

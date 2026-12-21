@@ -4,13 +4,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/native.dart';
 import '../services/push.dart';
-import '../state/blood.dart';
 import '../state/guard_sync.dart';
 import '../state/prefs.dart';
 import '../state/session.dart';
 import '../state/sos_controller.dart';
 import '../theme.dart';
-import 'blood_screen.dart';
 import 'contacts_screen.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
@@ -43,11 +41,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       onNativeSos: _adoptNative,
     );
     _resume();
-    Native.openTab.addListener(_openTabFromNotification);
-    Native.takeOpenTab().then((t) {
-      if (t != null) Native.openTab.value = t;
-    });
-    Native.bloodCheckNow();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !context.read<Prefs>().setupDone) {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PermissionsScreen(firstRun: true)));
@@ -78,17 +71,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         );
       },
     );
-  }
-
-  static const _bloodTab = 2;
-
-  void _openTabFromNotification() {
-    if (Native.openTab.value == 'blood' && mounted) {
-      Navigator.of(context).popUntil((r) => r.isFirst);
-      setState(() => _tab = _bloodTab);
-      context.read<BloodController>().load(quiet: true);
-    }
-    Native.openTab.value = null;
   }
 
   Future<void> _resume() async {
@@ -124,43 +106,33 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _guard.resync(); // a permission may have changed in system settings
       _adoptNative();
-      Native.bloodCheckNow();
-      if (_tab == _bloodTab) context.read<BloodController>().load(quiet: true);
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    Native.openTab.removeListener(_openTabFromNotification);
     _guard.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final pending = context.select<BloodController, int>((b) => b.pendingOffers);
     return Scaffold(
       body: IndexedStack(index: _tab, children: [
         HomeScreen(onOpenTab: (i) => setState(() => _tab = i)),
         MapScreen(active: _tab == 1),
-        BloodScreen(active: _tab == _bloodTab),
         const ContactsScreen(),
-        HistoryScreen(active: _tab == 4),
+        HistoryScreen(active: _tab == 3),
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: [
-          const NavigationDestination(icon: Icon(Icons.shield_outlined), selectedIcon: Icon(Icons.shield), label: 'Home'),
-          const NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Map'),
-          NavigationDestination(
-            icon: Badge(isLabelVisible: pending > 0, label: Text('$pending'), child: const Icon(Icons.bloodtype_outlined)),
-            selectedIcon: Badge(isLabelVisible: pending > 0, label: Text('$pending'), child: const Icon(Icons.bloodtype)),
-            label: 'Blood',
-          ),
-          const NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Contacts'),
-          const NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'History'),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.shield_outlined), selectedIcon: Icon(Icons.shield), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Map'),
+          NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Contacts'),
+          NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'History'),
         ],
       ),
     );

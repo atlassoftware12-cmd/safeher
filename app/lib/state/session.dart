@@ -170,14 +170,6 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Her blood group, and whether she wants to hear when someone needs it.
-  Future<void> updateBlood({String? group, required bool donor}) async {
-    final me = await api.patch('/me', {'blood_group': group, 'blood_donor': donor}) as Map<String, dynamic>;
-    user = User.fromJson(me);
-    (await SharedPreferences.getInstance()).setString('cache_user', jsonEncode(me));
-    notifyListeners();
-  }
-
   /// The user's country (Nepal until they say otherwise).
   Country get country => countryByCode(user?.country);
 

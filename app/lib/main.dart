@@ -7,7 +7,6 @@ import 'config.dart';
 import 'screens/auth_screen.dart';
 import 'screens/shell.dart';
 import 'services/push.dart';
-import 'state/blood.dart';
 import 'state/prefs.dart';
 import 'state/session.dart';
 import 'state/sos_controller.dart';
@@ -31,7 +30,6 @@ Future<void> main() async {
       ChangeNotifierProvider.value(value: session),
       ChangeNotifierProvider.value(value: prefs),
       ChangeNotifierProvider(create: (_) => SosController(api, session, prefs)),
-      ChangeNotifierProvider(create: (_) => BloodController(api, session)),
     ],
     child: const SafeHerApp(),
   ));

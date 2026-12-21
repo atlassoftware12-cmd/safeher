@@ -1,10 +1,8 @@
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
-    Boolean,
-    Date,
     CheckConstraint,
     DateTime,
     Float,
@@ -38,8 +36,6 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(254), unique=True)
     country: Mapped[str] = mapped_column(String(2), default="NP", server_default="NP")  # ISO 3166
     district: Mapped[str | None] = mapped_column(String(60))
-    blood_group: Mapped[str | None] = mapped_column(String(3))  # A+ … O-
-    blood_donor: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = _ts()
 
@@ -179,64 +175,3 @@ class SosKey(Base):
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = _ts()
     revoked_at: Mapped[datetime | None] = _ts(nullable=True)
-
-
-BLOOD_GROUPS = ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")
-_bg_check = "in ('A+','A-','B+','B-','AB+','AB-','O+','O-')"
-
-
-class BloodRequest(Base):
-    """Someone needs blood. Seen by every signed-in user, but never with the
-    requester's name or phone: those go only to a donor she accepts."""
-
-    __tablename__ = "blood_requests"
-    __table_args__ = (
-        CheckConstraint(f"blood_group {_bg_check}", name="ck_blood_request_group"),
-        CheckConstraint("urgency in ('normal','urgent','critical')", name="ck_blood_request_urgency"),
-        CheckConstraint("status in ('open','fulfilled','cancelled')", name="ck_blood_request_status"),
-        CheckConstraint("units between 1 and 10", name="ck_blood_request_units"),
-        Index("ix_blood_requests_open", "status", "expires_at"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    blood_group: Mapped[str] = mapped_column(String(3))
-    units: Mapped[int] = mapped_column(Integer, default=1)
-    hospital: Mapped[str] = mapped_column(String(120))
-    district: Mapped[str | None] = mapped_column(String(60))
-    lat: Mapped[float | None] = mapped_column(Float)
-    lng: Mapped[float | None] = mapped_column(Float)
-    urgency: Mapped[str] = mapped_column(String(8), default="normal")
-    needed_by: Mapped[date | None] = mapped_column(Date)
-    note: Mapped[str | None] = mapped_column(String(300))
-    contact_phone: Mapped[str] = mapped_column(String(20))  # E.164, shown to accepted donors only
-    status: Mapped[str] = mapped_column(String(10), default="open")
-    created_at: Mapped[datetime] = _ts()
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    closed_at: Mapped[datetime | None] = _ts(nullable=True)
-
-    user: Mapped[User] = relationship()
-    offers: Mapped[list["BloodOffer"]] = relationship(
-        back_populates="request", cascade="all, delete-orphan", order_by="BloodOffer.created_at"
-    )
-
-
-class BloodOffer(Base):
-    """A donor says "I can give". Both sides stay anonymous until the requester accepts."""
-
-    __tablename__ = "blood_offers"
-    __table_args__ = (
-        CheckConstraint("status in ('pending','accepted','declined','withdrawn')", name="ck_blood_offer_status"),
-        UniqueConstraint("request_id", "donor_id", name="uq_blood_offer"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("blood_requests.id", ondelete="CASCADE"), index=True)
-    donor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    donor_group: Mapped[str] = mapped_column(String(3))
-    status: Mapped[str] = mapped_column(String(10), default="pending")
-    created_at: Mapped[datetime] = _ts()
-    decided_at: Mapped[datetime | None] = _ts(nullable=True)
-
-    request: Mapped[BloodRequest] = relationship(back_populates="offers")
-    donor: Mapped[User] = relationship()

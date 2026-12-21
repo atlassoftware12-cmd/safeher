@@ -129,26 +129,9 @@ class Native {
           checkInChanged.value++;
         case 'onPlaybackDone':
           playbackDone.value++;
-        case 'onOpenTab':
-          openTab.value = call.arguments as String;
       }
     });
   }
-
-  /// A notification asked to open a tab ("blood").
-  static final openTab = ValueNotifier<String?>(null);
-
-  /// The tab a notification asked for while the app was starting, if any.
-  static Future<String?> takeOpenTab() async {
-    try {
-      return await _ch.invokeMethod<String>('takeOpenTab');
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Checks for blood request news now (posts notifications), instead of waiting.
-  static Future<void> bloodCheckNow() => _ch.invokeMethod('bloodCheckNow').catchError((_) {});
 
   /// Bumped when the check-in timer changes from the notification or runs out.
   static final checkInChanged = ValueNotifier<int>(0);

@@ -131,19 +131,8 @@ class GuardService : Service(), SensorEventListener {
         AudioRecorder.onClipFinished = { uplink.kick() }
         createChannels()
         running = true
-        main.postDelayed(bloodTick, 20_000)
     }
 
-    // While the service runs anyway, check blood requests every 3 minutes (WorkManager
-    // alone can only do every 15), so a critical request reaches donors quickly.
-    private val bloodIo = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val bloodTick = object : Runnable {
-        override fun run() {
-            val app = applicationContext
-            bloodIo.execute { BloodAlerts.check(app) }
-            main.postDelayed(this, 180_000)
-        }
-    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Must be called within seconds of startForegroundService, whatever happens next.
@@ -181,7 +170,6 @@ class GuardService : Service(), SensorEventListener {
         AudioRecorder.onClipFinished = null
         AudioRecorder.stop()
         main.removeCallbacksAndMessages(null)
-        bloodIo.shutdown()
         super.onDestroy()
     }
 
@@ -657,6 +645,7 @@ class GuardService : Service(), SensorEventListener {
     private fun createChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(NotificationManager::class.java)
+        nm.deleteNotificationChannel("blood") // blood requests were removed in 1.7.0
         nm.createNotificationChannel(NotificationChannel("guard", "SafeHer protection", NotificationManager.IMPORTANCE_LOW).apply {
             description = "Shown while shake / power-button SOS is on"
             setShowBadge(false)

@@ -9,21 +9,13 @@ class User {
 
   /// Home district (one of Nepal's 77) or state / region elsewhere.
   final String? district;
-
-  /// "B+", or null if she hasn't said.
-  final String? bloodGroup;
-
-  /// Wants notifications when someone near her needs her blood group.
-  final bool bloodDonor;
-  User({required this.id, required this.fullName, required this.phone, this.email, this.country = 'NP', this.district,
-      this.bloodGroup, this.bloodDonor = false});
+  User({required this.id, required this.fullName, required this.phone, this.email, this.country = 'NP', this.district});
 
   String get firstName => fullName.split(' ').first;
 
   factory User.fromJson(Map<String, dynamic> j) =>
       User(id: j['id'], fullName: j['full_name'], phone: j['phone'], email: j['email'],
-          country: j['country'] ?? 'NP', district: j['district'],
-          bloodGroup: j['blood_group'], bloodDonor: j['blood_donor'] ?? false);
+          country: j['country'] ?? 'NP', district: j['district']);
 }
 
 class Contact {
@@ -79,69 +71,4 @@ class Alert {
         lastAccuracy: (j['last_accuracy'] as num?)?.toDouble(),
         deliveries: [for (final d in (j['deliveries'] as List? ?? [])) Delivery.fromJson(d)],
       );
-}
-
-const bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-
-/// Who can give red cells to a patient of each group.
-const donorsFor = <String, Set<String>>{
-  'O-': {'O-'},
-  'O+': {'O+', 'O-'},
-  'A-': {'A-', 'O-'},
-  'A+': {'A+', 'A-', 'O+', 'O-'},
-  'B-': {'B-', 'O-'},
-  'B+': {'B+', 'B-', 'O+', 'O-'},
-  'AB-': {'AB-', 'A-', 'B-', 'O-'},
-  'AB+': {'AB+', 'AB-', 'A+', 'A-', 'B+', 'B-', 'O+', 'O-'},
-};
-
-class BloodOffer {
-  final String id, requestId, requestGroup, donorGroup, status;
-  final DateTime createdAt;
-  final String? donorName, donorPhone; // only once accepted
-  BloodOffer.fromJson(Map<String, dynamic> j)
-      : id = j['id'],
-        requestId = j['request_id'],
-        requestGroup = j['request_group'],
-        donorGroup = j['donor_group'],
-        status = j['status'],
-        createdAt = DateTime.parse(j['created_at']).toLocal(),
-        donorName = j['donor_name'],
-        donorPhone = j['donor_phone'];
-}
-
-/// A blood request as everyone sees it: no name or phone of who asked.
-class BloodRequest {
-  final String id, bloodGroup, hospital, urgency, status;
-  final int units, offers;
-  final String? district, note, myOffer, contactName, contactPhone;
-  final double? lat, lng;
-  final DateTime? neededBy;
-  final DateTime createdAt, expiresAt;
-  final bool mine, canDonate;
-  final List<BloodOffer> offerList; // only on her own requests
-
-  BloodRequest.fromJson(Map<String, dynamic> j)
-      : id = j['id'],
-        bloodGroup = j['blood_group'],
-        hospital = j['hospital'],
-        urgency = j['urgency'],
-        status = j['status'],
-        units = j['units'],
-        offers = j['offers'] ?? 0,
-        district = j['district'],
-        note = j['note'],
-        myOffer = j['my_offer'],
-        contactName = j['contact_name'],
-        contactPhone = j['contact_phone'],
-        lat = (j['lat'] as num?)?.toDouble(),
-        lng = (j['lng'] as num?)?.toDouble(),
-        neededBy = j['needed_by'] == null ? null : DateTime.parse(j['needed_by']),
-        createdAt = DateTime.parse(j['created_at']).toLocal(),
-        expiresAt = DateTime.parse(j['expires_at']).toLocal(),
-        mine = j['mine'] ?? false,
-        canDonate = j['can_donate'] ?? false,
-        offerList = [for (final o in (j['offer_list'] as List? ?? const [])) BloodOffer.fromJson(o)];
-
-  bool get open => status == 'open';
 }
