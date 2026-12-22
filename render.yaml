@@ -1,4 +1,4 @@
-# Render Blueprint: New > Blueprint > pick this repo. Creates the API and a Postgres DB.
+# Render Blueprint: New > Blueprint > pick this repo. Creates the API; the database is on Neon.
 services:
   - type: web
     name: safeher-api
@@ -10,17 +10,13 @@ services:
     startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      # Neon Postgres (free, never expires). Render asks for this value when the
+      # Blueprint is created: paste the Neon connection string.
       - key: DATABASE_URL
-        fromDatabase:
-          name: safeher-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: DEFAULT_PHONE_REGION
         value: NP
       # Optional push: add a Secret File named firebase.json in the Render dashboard,
       # then set FIREBASE_CREDENTIALS_FILE=/etc/secrets/firebase.json
-databases:
-  - name: safeher-db
-    plan: free
-    region: singapore
