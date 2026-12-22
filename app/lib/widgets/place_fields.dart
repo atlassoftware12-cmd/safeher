@@ -301,6 +301,7 @@ class PhoneField extends StatelessWidget {
     this.label = 'Phone number',
     this.textInputAction = TextInputAction.next,
     this.missingMessage = 'Enter a phone number',
+    this.autofillHints = const [AutofillHints.telephoneNumberNational],
   });
   final TextEditingController controller;
   final Country country;
@@ -309,13 +310,17 @@ class PhoneField extends StatelessWidget {
   final TextInputAction textInputAction;
   final String missingMessage;
 
+  /// On the sign-in form this is the account name ("username"), so Android's password
+  /// manager saves and fills the number together with the password.
+  final Iterable<String> autofillHints;
+
   @override
   Widget build(BuildContext context) {
     return TextFormField(
       controller: controller,
       keyboardType: TextInputType.phone,
       textInputAction: textInputAction,
-      autofillHints: const [AutofillHints.telephoneNumberNational],
+      autofillHints: autofillHints,
       decoration: InputDecoration(
         labelText: label,
         hintText: country.code == 'NP' ? '98XXXXXXXX' : 'Number without ${country.dialText}',
